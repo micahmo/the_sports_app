@@ -25,6 +25,7 @@ sub init()
     m.replayCheck.duration = 1
     m.replayCheck.observeField("fire", "onReplayCheck")
     ' The picture not moving while the player says it's playing (see onStill).
+    m.stillDim = false
     m.stillTimer = m.top.createChild("Timer")
     m.stillTimer.duration = 1
     m.stillTimer.repeat = true
@@ -38,6 +39,10 @@ sub init()
     m.dimColor = "0x000000" + Right("0" + StrI(alpha, 16), 2)
     m.dryDim.color = m.dimColor
     m.dryPaused = false
+    ' What it had been handed when played on to make it ask (see onDryCheck).
+    m.nudgeServed = invalid
+    m.nudgeMisses = 0
+    m.nudgeRestart = invalid
     m.dryStill = CreateObject("roTimespan")
     ' When the player last asked StreamTask for anything (see checkQuiet).
     m.asksSeen = -1
@@ -995,8 +1000,13 @@ sub onDryCheck()
             ' playing is what gets it to (2026-11-15 00:36: 0.5 s in it, 41 s
             ' here after 39 s, none asked for, until 42 s in its paused spot
             ' fell out of the 45 s list, it went to buffering and the poster,
-            ' and asked for the newest).
-            full = m.dryStill.TotalMilliseconds() >= 5000 and m.task.readySecs > 0 and (ahead >= m.dryFloor or ahead + m.task.readySecs >= m.dryResumeAt)
+            ' and asked for the newest). After 1.5 s, not 5, with 6 s or more
+            ' here: then it's the player, not the source (the user, of 5 s
+            ' pauses and nudges before a restart: "really clunky",
+            ' 2026-11-29 15:46).
+            waitMs = 5000
+            if m.task.readySecs >= 6 then waitMs = 1500
+            full = m.dryStill.TotalMilliseconds() >= waitMs and m.task.readySecs > 0 and (ahead >= m.dryFloor or ahead + m.task.readySecs >= m.dryResumeAt)
         end if
         if m.fillAll and (have >= m.dryResumeAt or full) then
             print logTime(); "[player] "; Int(ahead); " s in hand and "; Int(m.task.readySecs); " s more here: on"
@@ -1007,6 +1017,7 @@ sub onDryCheck()
         else if not m.fillAll and (ahead >= m.dryResumeAt or full) then
             if full and ahead < m.dryFloor then
                 print logTime(); "[player] "; ahead; " s in hand, "; Int(m.task.readySecs); " s more here it isn't asking for: on again so it does"
+                m.nudgeServed = m.task.servedSecs
             else if full and ahead < m.dryResumeAt then
                 print logTime(); "[player] "; Int(ahead); " s in hand, buffer full ("; Int(m.task.readySecs); " s more here untaken): on again"
             else
@@ -1020,6 +1031,37 @@ sub onDryCheck()
     if m.video.state <> "playing" or not m.recorded or m.holding or m.holdPending or m.seeking then return
     at = appPlayer().tvDryPauseMs / 1000
     if ahead >= at then return
+    ' Played on to make it ask and, twice in a row, it asked for nothing
+    ' before running low again: past a hole a missed segment left, it had
+    ' stopped asking at all, and pausing again looped every 5 s, each pause's
+    ' "more came" starting the stall's 20 s again, for a minute until it went
+    ' to buffering (2026-11-29 14:31:42). Twice, as one nudge it answers only
+    ' after its half second of play is no loss.
+    if m.nudgeServed <> invalid then
+        if m.task.servedSecs > m.nudgeServed + 0.1 then
+            m.nudgeMisses = 0
+        else
+            m.nudgeMisses = m.nudgeMisses + 1
+        end if
+        m.nudgeServed = invalid
+        if m.nudgeMisses >= 2 then
+            m.nudgeMisses = 0
+            ' The source fine (segments here it isn't taking): a new player
+            ' on the same link at live, not a new browser session (4.5 s of
+            ' it, 15:46:29). Again within a minute, that didn't cure it: the
+            ' full reconnect.
+            if m.task.readySecs > 0 and (m.nudgeRestart = invalid or m.nudgeRestart.TotalMilliseconds() > 60000) then
+                print logTime(); "[player] played on twice to make it ask and it asked for nothing: a new player at live"
+                if m.nudgeRestart = invalid then m.nudgeRestart = CreateObject("roTimespan")
+                m.nudgeRestart.Mark()
+                restartAtLive(false)
+            else
+                print logTime(); "[player] played on twice to make it ask and it asked for nothing"
+                reconnect("The player stopped asking for the stream")
+            end if
+            return
+        end if
+    end if
     m.dryPaused = true
     m.video.control = "pause"
     m.dryDim.visible = true
@@ -1931,15 +1973,37 @@ sub onStill()
     if m.video.state <> "playing" or m.holding or m.task = invalid then
         m.stillFor = 0
         m.stillPos = -1
+        ' Whatever it went to has its own spinner (or none); the dim stays
+        ' only for the pause before running dry, or a reconnect's kept picture.
+        if m.stillDim then
+            m.stillDim = false
+            if not m.dryPaused and not m.keptPicture then m.dryDim.visible = false
+        end if
         return
     end if
     p = m.video.position
     if p <> m.stillPos then
         m.stillPos = p
         m.stillFor = 0
+        if m.stillDim then
+            m.stillDim = false
+            m.dryDim.visible = false
+            hideStatus()
+        end if
         return
     end if
     m.stillFor = m.stillFor + 1
+    ' Frozen while "playing" (the player reaching a hole a missed segment
+    ' left holds the last frame and never says buffering): dimmed with the
+    ' spinner, as a freeze is on phone and desktop, after freezeSpinnerMs
+    ' (whole seconds here). It shortens nothing; the user sat watching a still
+    ' picture with nothing said, after a spinner had just gone (2026-11-26
+    ' 13:11:56).
+    if not m.stillDim and not m.dryPaused and m.stillFor * 1000 >= appPlayer().freezeSpinnerMs then
+        m.stillDim = true
+        m.dryDim.visible = not m.backdrop.visible
+        showSpinner()
+    end if
     ' A freeze the player doesn't call buffering ("freeze, no spinner",
     ' 2026-11-09 14:45): what the count said, once.
     if m.stillFor = 2 and not m.dryPaused then print logTime(); "[player] picture still 2 s while playing; in hand by the count: "; m.task.servedSecs - m.served0 - m.video.position; " s ("; m.task.readySecs; " s more here)"
@@ -2045,6 +2109,8 @@ end sub
 ' network up count, and three of those without playback mean the stream itself
 ' is gone, so say so. (The phone and desktop apps heal the same way.)
 sub reconnect(reason as String)
+    m.nudgeServed = invalid
+    m.nudgeMisses = 0
     endHold()
     hideFill()
     m.stall.control = "stop"

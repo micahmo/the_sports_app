@@ -378,7 +378,7 @@ the others or is added here as a deliberate gap.
 | Player menu button | shows and hides with the title bar | shows and hides with the title bar, fullscreen included; the pointer over the video hides with it, in a window too | no menu: the remote's buttons |
 | Streams row in the player (this game's other streams, recent games) | Streams pill with the title bar; tap it; tap away or Back closes | Streams pill; click it; click away or Esc closes | Streams pill with the title bar; Down, then Left/Right, OK; Up or Back closes |
 | Quality on a weak connection | steps down a source's separate feeds, or with none, to the game's SD stream; back up only from a "1080p" button offered once the connection holds (hls.js switches both ways where they line up), saying so under a brief spinner; a "Weak connection" note when there's nowhere lower | same | the best feed always |
-| A stall mid-stream | the last frame stays up, dimmed (`freezeDimPercent`) with a spinner over it once it has lasted `freezeSpinnerMs` (1 s), while the player heals itself (hops gaps, rejoins live); after 20 s with no progress the app's own screen, "Reconnecting…" / "Waiting for connection…" (until 2026-11-12 nothing showed before that) | same | the same dimmed picture and spinner: it pauses just before running dry because the Roku's player, run dry, blanks the picture instead of keeping it, so the pause is what keeps the last frame up as phone/desktop do; our spinner as soon as the player reports buffering (the Roku's player decides); stuck after the source skips ahead, or it skips 30 s or more, or the player asks for nothing for ~10 s while short of picture, it starts again at live (see "Stuck after the source skips ahead") |
+| A stall mid-stream | the last frame stays up, dimmed (`freezeDimPercent`) with a spinner over it once it has lasted `freezeSpinnerMs` (1 s), while the player heals itself (hops gaps, rejoins live); after 20 s with no progress the app's own screen, "Reconnecting…" / "Waiting for connection…" (until 2026-11-12 nothing showed before that) | same | the same dimmed picture and spinner: it pauses just before running dry because the Roku's player, run dry, blanks the picture instead of keeping it, so the pause is what keeps the last frame up as phone/desktop do; our spinner as soon as the player reports buffering (the Roku's player decides), and the dim and spinner after `freezeSpinnerMs` frozen while it says playing (a hole left by a missed segment); stuck after the source skips ahead, or it skips 30 s or more, or the player asks for nothing for ~10 s while short of picture, it starts again at live (see "Stuck after the source skips ahead") |
 | No pause (live streams only; a pause would just fall behind live) | no pause control | no pause control | Play/Pause shows the title bar like the other buttons |
 | A stream that fails for good | tries the next like it (HD for HD, SD for SD), then the other kind, then "unavailable" | same | same |
 | Reconnecting by itself after a stall or outage | yes | yes | yes |
@@ -1340,6 +1340,17 @@ played at once on a fresh link. Now a once-a-second check (`onStill`)
 reconnects when the position hasn't moved in 10 s while the player says it's
 playing (not during our holds; the short holds over a hole are ~2 s).
 
+Shorter freezes the player calls playing get the dim and spinner of a pause
+before running dry once they've lasted `freezeSpinnerMs` (1 s; whole seconds
+by this check). On 2026-11-26 (13:11:51) the TV paused 2.5 s with the
+spinner while ppv's slow playlist slid past a segment, played on, and half a
+second later reached the hole the segment left: the Roku held the frame
+while "playing", no spinner, and the user saw a freeze right after the
+spinner went (a second one 20 s later, the next missed segment). The spinner
+shortens nothing; it says it's a freeze. It comes down when the picture
+moves, or is left to whatever the player goes to next (buffering, our pause,
+a reconnect).
+
 ### Emoji in titles (TV)
 
 The TV's fonts have no emoji, and a Label has one font with no fallback, so
@@ -1835,6 +1846,27 @@ without playing until the 20 s stall reconnects, then the 12 s hold back:
      clock jumps, doesn't hold for a cut missed from the playlist). The
      stall's reconnect came 20 s into that pause, once, as `dryGot` (item 8)
      means it to.
+  11. Item 9's nudge, looping (2026-11-29 14:31): a segment missed while
+     the source was slow, then 17 s later the picture stopped for 2 s (the
+     hole), and the player never asked for another segment. Paused before
+     running dry at 0.6 s; 5 s on, "15 s more here it isn't asking for: on
+     again"; half a second of play and it was low again, so paused again,
+     each new pause's "more came" (`dryGot` starts over per pause) starting
+     the stall's 20 s again. Ten rounds, a minute of spinner, its count
+     sliding to -2.9 s, until it went to buffering and the stall reconnected
+     20 s later. Now, played on twice in a row with nothing taken before it
+     runs low again, it reconnects (that day ~14:31:54, not 14:32:46). Twice,
+     so a nudge it answers just after its half second of play still counts.
+     Seen at 15:46 the same day with nothing logged before it (segments
+     every 3 s, no miss): paused, two ignored nudges, reconnected 11 s in,
+     playing 28 s in, "really clunky". So with 6 s or more here untaken, the
+     nudge comes 1.5 s into the pause, not 5 (the source is fine, it's the
+     player); and the cure is a new player on the same link at live
+     (`restartAtLive`, no new browser session, which took 4.5 s), the full
+     reconnect only if it happens again within a minute. StreamTask also
+     logs, once per spell, the last segment the player took and the playlist
+     it's offered when it asks for playlists but no segment for 8 s with 6 s
+     here, to find out why it stops.
 - **A failed start leaves nothing running** (2026-11-11). ppv's segments
   were all refused by their CDN ("unauthorized resource", every game). Two
   things were left over from the start that failed: its "0%" stayed up between

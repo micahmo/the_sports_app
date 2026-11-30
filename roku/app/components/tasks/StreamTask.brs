@@ -64,6 +64,10 @@ sub work()
     m.fps = 0
     ' The last good playlist, and a new link being found (see playlist()).
     m.lastPlaylist = invalid
+    ' The last segment the player asked for and when (see askPlaylist).
+    m.segAsked = ""
+    m.segAskedAt = invalid
+    m.quietLogged = false
     ' The segments the player is offered, kept longer than the source lists
     ' them (see longerWindow()).
     m.win = invalid
@@ -411,6 +415,19 @@ end function
 ' that fails twice finds a new link, as before. Starting, it waits for the
 ' first.
 function askPlaylist(sock as Object) as Boolean
+    ' Asking for playlists but no segment in 8 s with 6 s or more here for it:
+    ' the player that stopped asking (2026-11-29 14:31, 15:46; once after a
+    ' missed segment, once with nothing logged before it). What it last took
+    ' and what it's being offered, once per spell, to see why.
+    if m.segAskedAt <> invalid and not m.quietLogged and m.segAskedAt.TotalMilliseconds() >= 8000 and m.top.readySecs >= 6 then
+        m.quietLogged = true
+        print logTime(); "[stream] the player takes no segment ("; Int(m.segAskedAt.TotalMilliseconds() / 1000); " s), "; m.top.readySecs; " s here; last it took: "; Right(m.segAsked, 100)
+        if m.lastPlaylist <> invalid then
+            for each line in m.lastPlaylist.Split(Chr(10))
+                if line <> "" then print "    "; Right(line, 110)
+            end for
+        end if
+    end if
     trimLast()
     if m.plFetch = invalid then startPlaylistFetch(false)
     at = invalid
@@ -1097,6 +1114,10 @@ function askSegment(sock as Object, u as String) as Boolean
     ' segments from the end of the list, and with the source stalled those are
     ' ones it has played (~20 s again, 2026-10-17 and -18). Logged, to see when.
     if m.served.DoesExist(u) then print logTime(); "[stream] the player asked again for a segment it had"
+    m.segAsked = u
+    if m.segAskedAt = invalid then m.segAskedAt = CreateObject("roTimespan")
+    m.segAskedAt.Mark()
+    m.quietLogged = false
     syncCount()
     g = m.sockGen[sock.GetID().ToStr()]
     if (g = invalid or g = m.top.startedAgain) and m.counted[u] <> m.acctGen then m.pend[u] = segPlace(u)
