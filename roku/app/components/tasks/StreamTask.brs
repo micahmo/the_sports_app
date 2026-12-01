@@ -81,6 +81,15 @@ sub work()
     ' another (see noteTrouble).
     m.trouble = []
     m.troubleClock = CreateObject("roTimespan")
+    ' Slow segments close together, and when that last found a new link (see
+    ' noteCrawl).
+    m.crawl = []
+    m.crawlAt = invalid
+    m.crawlMint = false
+    ' How long the link has been the one in use (since this start or the
+    ' last switch), and whether crawling on it has been said (noteCrawl).
+    m.linkAge = CreateObject("roTimespan")
+    m.cdnSaid = false
     m.roamAt = invalid
     ' How long after m.roamAt the next look may start, and how many new links
     ' in a row were turned down (onMinted).
@@ -415,11 +424,16 @@ end function
 ' that fails twice finds a new link, as before. Starting, it waits for the
 ' first.
 function askPlaylist(sock as Object) as Boolean
-    ' Asking for playlists but no segment in 8 s with 6 s or more here for it:
-    ' the player that stopped asking (2026-11-29 14:31, 15:46; once after a
-    ' missed segment, once with nothing logged before it). What it last took
-    ' and what it's being offered, once per spell, to see why.
-    if m.segAskedAt <> invalid and not m.quietLogged and m.segAskedAt.TotalMilliseconds() >= 8000 and m.top.readySecs >= 6 then
+    ' Asking for playlists but no segment in 8 s (or 3 segment lengths, if
+    ' longer) with 6 s or more here for it: the player that stopped asking
+    ' (2026-11-29 14:31, 15:46; once after a missed segment, once with
+    ' nothing logged before it). What it last took and what it's being
+    ' offered, once per spell, to see why. At 8 s flat it went off on a
+    ' healthy 12.7 Mbps stream of 5 s segments, its buffer full (2026-11-30
+    ' 20:58:50, 9 s between asks).
+    quietMs = 8000
+    if m.top.segSecs * 3000 > quietMs then quietMs = m.top.segSecs * 3000
+    if m.segAskedAt <> invalid and not m.quietLogged and m.segAskedAt.TotalMilliseconds() >= quietMs and m.top.readySecs >= 6 then
         m.quietLogged = true
         print logTime(); "[stream] the player takes no segment ("; Int(m.segAskedAt.TotalMilliseconds() / 1000); " s), "; m.top.readySecs; " s here; last it took: "; Right(m.segAsked, 100)
         if m.lastPlaylist <> invalid then
@@ -569,7 +583,8 @@ sub startMint(why = "the link stopped working" as String, again = false as Boole
     ' found), so the minter doesn't look it up again.
     m.minter.embedUrl = pageUrl()
     ' The server being left: a new link there is passed over (see MintTask).
-    m.minter.avoid = hostOf(m.playlistUrl)
+    ' Not for crawling segments: any fresh link will do (see noteCrawl).
+    if not m.crawlMint then m.minter.avoid = hostOf(m.playlistUrl)
     m.minter.observeField("result", m.port)
     m.minter.control = "run"
 end sub
@@ -602,9 +617,56 @@ sub noteTrouble()
     startMint("the link's server (" + hostOf(m.playlistUrl) + ") is struggling")
 end sub
 
+' Segments crawling: tvCrawlSegments that needed a second copy (slow past
+' stuckDownloadMs) within tvCrawlWindowMs find a new link in the background,
+' on any server, and switch to it: the player plays on, and the segments it
+' asks for next come by the new link. ppv's segments are on a CDN by signed
+' URLs; on 2026-11-30 (20:52:58) every one crawled, second copies too (one
+' took 26 s), the TV paused at 20:53:13 and spun until the stall's reconnect,
+' whose new link on the same server brought them in 2.6 s: 47 s of spinner,
+' where a new link at the third slow one (20:53:11) would have come with
+' video still in hand. In the logs kept since 11-08, three in 20 s came only
+' then and in the CDN outage of 11-21, never on a healthy stream. At most
+' every tvRoamEveryMs.
+sub noteCrawl()
+    p = appPlayer()
+    now = m.troubleClock.TotalMilliseconds()
+    recent = []
+    for each t in m.crawl
+        if now - t <= p.tvCrawlWindowMs then recent.Push(t)
+    end for
+    recent.Push(now)
+    m.crawl = recent
+    ' On a link found within tvCrawlFreshLinkMs (a start, a reconnect, or a
+    ' switch for crawling), another new one won't help: crawling on a fresh
+    ' link is the video's servers. On 2026-11-30 (22:48-22:58) every link on
+    ' every server crawled; each reconnect found a new link 5 s in, which
+    ' only started the stall's 20 s again, and three reconnects took ~3 min
+    ' each time before SD. So say so (cdnCrawl: PlayerScreen falls back at
+    ' once), when the slow ones span tvCrawlSpreadMs, not one burst: a start
+    ' asks for several segments at once, and on a slower connection they
+    ' share it.
+    if m.linkAge.TotalMilliseconds() < p.tvCrawlFreshLinkMs then
+        if not m.cdnSaid and recent.Count() >= p.tvCrawlSegments and now - recent[0] >= p.tvCrawlSpreadMs then
+            m.cdnSaid = true
+            print logTime(); "[stream] segments crawling on a link "; Int(m.linkAge.TotalMilliseconds() / 1000); " s old: the video's servers, not the link"
+            m.top.cdnCrawl = m.top.cdnCrawl + 1
+        end if
+        return
+    end if
+    if recent.Count() < p.tvCrawlSegments or m.minter <> invalid then return
+    if m.crawlAt <> invalid and now - m.crawlAt < p.tvRoamEveryMs then return
+    m.crawlAt = now
+    m.crawl = []
+    m.crawlMint = true
+    startMint("segments crawling (" + recent.Count().ToStr() + " slow in " + Int(p.tvCrawlWindowMs / 1000).ToStr() + " s)")
+    if m.minter = invalid then m.crawlMint = false
+end sub
+
 ' The new link, if there is one: use it and its session from here on.
 sub onMinted(r as Object)
     m.minter = invalid
+    m.crawlMint = false
     if r = invalid or r.sid = invalid then
         print logTime(); "[stream] couldn't find a new link"
         m.roaming = false
@@ -649,6 +711,9 @@ sub onMinted(r as Object)
     m.roamRefusals = 0
     old = m.sid
     m.trouble = []
+    m.linkAge.Mark()
+    m.cdnSaid = false
+    m.crawl = []
     m.sid = r.sid
     m.playlistUrl = r.url
     rememberSession(m.driver, m.sid)
@@ -1160,6 +1225,7 @@ sub tick()
             d.hedged = true
             print logTime(); "[stream] segment slow after "; d.started.TotalMilliseconds(); " ms: starting a second copy"
             addTransfer(d)
+            noteCrawl()
         end if
         ' Prefetched but never asked for (the player moved on): drop it.
         if d.done and d.waiters.Count() = 0 and d.started.TotalSeconds() > 90 then stale.Push(u)

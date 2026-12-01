@@ -1428,6 +1428,42 @@ recovers first, passing it over can cost ~5 s; seen firing three times that
 night, it made switches neither faster nor slower on average. Kept for the
 single-server deaths, where it saves most of a spinner.
 
+**Segments crawling** (2026-11-30). ppv's segments come from a CDN by signed
+URLs, and once (MNF, 20:52:58) every one crawled: each needed a second copy
+(slow past `stuckDownloadMs`), the copies were as slow, one took 26 s. The TV
+paused at 20:53:13; one segment arriving at 20:53:21 started the stall's 20 s
+again, and the reconnect at 20:53:41 got a new link on the *same* server whose
+segments came in 2.6 s: 47 s of spinner, cured by nothing but fresh URLs. So
+`tvCrawlSegments` (3) slow ones within `tvCrawlWindowMs` (20 s) find a new
+link in the background (`noteCrawl`), on any server (no `avoid`: the server
+wasn't the problem), and switch to it as a dead link does, the player playing
+on. That night it would have started at 20:53:11 with ~2 s still in hand.
+Three in 20 s turned up in the kept logs only then and in the 11-21 CDN outage
+(where new links didn't help, so at most every `tvRoamEveryMs`), never on a
+healthy stream, though single slow segments are common (23 on 11-08).
+Phone/desktop: not built (no stream server, see below).
+
+Installed that evening, it switched at 22:45:39 and the game played on. At
+22:48 the CDN crawled for every link on every server: the new link was as
+slow, and each reconnect's StreamTask found yet another link 5 s in, which
+only started the stall's 20 s again; three reconnects, ~3 min, then SD. The
+back watch then offered HD (its playlist answered), the user took it, and HD
+spun 3.5 min more through three reconnects back to SD. Three changes:
+- On a link younger than `tvCrawlFreshLinkMs` (30 s: a start, a reconnect,
+  a switch for crawling) no new link is looked for. Crawling there is the
+  video's servers: 3 slow within 20 s spanning `tvCrawlSpreadMs` (5 s, so
+  not one burst of a start's parallel requests) set `cdnCrawl`, and on the
+  stream picked, with another to fall back to, PlayerScreen falls back at
+  once (`onCdnCrawl`, as `onRepeating` does). Fallen back already, or with
+  nothing else, it reconnects as before (no back and forth).
+- The back watch's look (`MintTask` probe) also times the newest segment
+  (`segmentKeepsUp`) and counts only if it comes faster than it plays;
+  untimable (refused, no playlist) doesn't count against it.
+- Staged on the TV (hooks, removed): a faked crawl at 10/13/16 s fell back
+  from HD 16 s into its link and SD played 7 s later; the same on SD left it
+  alone. The looks: one forced slow (50 ms limit) said false, then two real
+  ones timed a 5 s segment in 0.8-0.9 s and offered HD.
+
 Not on the phone or desktop yet (parked, 2026-09-25): they'd load the page in
 a hidden same-site iframe inside the player page (tested: its link can be read,
 ~1 s) and switch hls.js over with a playlist loader that swaps the dead URL for
@@ -1865,8 +1901,10 @@ without playing until the 20 s stall reconnects, then the 12 s hold back:
      (`restartAtLive`, no new browser session, which took 4.5 s), the full
      reconnect only if it happens again within a minute. StreamTask also
      logs, once per spell, the last segment the player took and the playlist
-     it's offered when it asks for playlists but no segment for 8 s with 6 s
-     here, to find out why it stops.
+     it's offered when it asks for playlists but no segment for 8 s (or 3
+     segment lengths, if longer: at 8 s flat it went off on a healthy 12.7
+     Mbps stream of 5 s segments, 2026-11-30) with 6 s here, to find out
+     why it stops.
 - **A failed start leaves nothing running** (2026-11-11). ppv's segments
   were all refused by their CDN ("unauthorized resource", every game). Two
   things were left over from the start that failed: its "0%" stayed up between

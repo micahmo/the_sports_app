@@ -243,6 +243,7 @@ sub start()
     m.task.observeField("lost", "onLost")
     m.task.observeField("newLink", "onNewLink")
     m.task.observeField("repeating", "onRepeating")
+    m.task.observeField("cdnCrawl", "onCdnCrawl")
     m.task.siteWasDown = m.siteDown
     m.task.control = "run"
 end sub
@@ -553,6 +554,7 @@ sub switchTo(s as Object, fallback as Boolean)
         m.task.unobserveField("lost")
         m.task.unobserveField("newLink")
         m.task.unobserveField("repeating")
+        m.task.unobserveField("cdnCrawl")
         m.task.quit = true
         m.task = invalid
     end if
@@ -2064,6 +2066,7 @@ sub showEnded()
         m.task.unobserveField("lost")
         m.task.unobserveField("newLink")
         m.task.unobserveField("repeating")
+        m.task.unobserveField("cdnCrawl")
         m.task.quit = true
         m.task = invalid
     end if
@@ -2077,6 +2080,25 @@ end sub
 ' back from the stream picked, back to that one (a shared outage's fallback
 ' did this, 2026-11-21, while the one picked worked again); else on to a
 ' fallback, as when reconnecting gives up.
+' Segments crawling on a link just found (StreamTask's cdnCrawl): the video's
+' servers, so reconnecting won't help. On the stream picked, with another to
+' fall back to, it falls back now rather than after three reconnects (~3 min,
+' 2026-11-30 22:48 and 22:54). Fallen back already, or with nothing else,
+' reconnecting goes on as before (the fallback giving up for this would just
+' go back and forth).
+sub onCdnCrawl()
+    if m.task = invalid then return
+    if m.picked <> invalid and m.picked.embedUrl <> m.stream.embedUrl then return
+    other = false
+    for each s in m.streams
+        if s.embedUrl <> m.stream.embedUrl and not m.tried.DoesExist(s.embedUrl) then other = true
+    end for
+    if not other then return
+    print logTime(); "[player] "; streamLabel(m.stream); ": its video crawls on a fresh link too: falling back now"
+    m.restarts = 3
+    reconnect("The stream's video comes too slowly")
+end sub
+
 sub onRepeating()
     if m.task = invalid then return
     print logTime(); "[player] "; streamLabel(m.stream); " keeps repeating itself"
@@ -2145,6 +2167,7 @@ sub reconnect(reason as String)
         m.task.unobserveField("lost")
         m.task.unobserveField("newLink")
         m.task.unobserveField("repeating")
+        m.task.unobserveField("cdnCrawl")
         m.task.quit = true
         m.task = invalid
     end if
