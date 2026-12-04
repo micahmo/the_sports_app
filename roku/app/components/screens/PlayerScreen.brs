@@ -511,8 +511,17 @@ end sub
 sub onOutageTimer()
     if not m.canRetry then return
     print logTime(); "[player] every stream failed: trying the round again"
-    switchTo(m.stream, false)
+    switchTo(retryStream(), false)
 end sub
+
+' The round again (by itself, or OK) starts from the stream picked, not the
+' one that failed last: from that one, it was taken as picked, so the stream
+' really picked was never looked for again. TNF's feeds came up together and
+' it played the SD one, the HD one never offered (2026-12-03 19:37).
+function retryStream() as Object
+    if m.picked <> invalid then return m.picked
+    return m.stream
+end function
 
 ' The language itself, not the label around it: "English" and "English - NBC"
 ' are the same language.
@@ -2264,7 +2273,7 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
     ' Unavailable: OK tries the same stream again, as the phone's Retry. A
     ' source's server can come back minutes later (NFL Network, 2026-10-28).
     if key = "OK" and m.canRetry = true then
-        switchTo(m.stream, false)
+        switchTo(retryStream(), false)
         return true
     end if
     if key = "down" and m.bar.shown then

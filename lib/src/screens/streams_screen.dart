@@ -2296,6 +2296,9 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
   // What's playing. Switching (the streams row, or falling back) changes these
   // in place: the same player and web view, a new page.
   late StreamInfo _stream;
+  // The stream picked (opened, or chosen from the streams row), not one fallen
+  // back to: where the round starts again once every stream has failed.
+  late StreamInfo _picked;
   late ApiMatch _match;
   late List<StreamInfo> _streams;
   late Uri _allowedUri;
@@ -2458,6 +2461,7 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
         .catchError((_) {});
 
     _stream = widget.stream;
+    _picked = widget.stream;
     _match = widget.match;
     PlayerLog.add('[app] playing ${_match.title} · ${_stream.name} · ${_stream.embedUrl}');
     _streams = widget.streams;
@@ -2763,7 +2767,10 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
       _outageTimer = Timer(const Duration(seconds: PlayerTuning.outageRetrySecs), () {
         if (!mounted || !_failed) return;
         PlayerLog.add('[app] every stream failed: trying the round again');
-        _switchTo(_stream);
+        // From the stream picked, not the one that failed last (taken as
+        // picked from then on: TNF's feeds came up together and the TV played
+        // SD, 2026-12-03).
+        _switchTo(_picked);
       });
       return;
     }
@@ -2795,6 +2802,7 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
         _tried.clear();
         _trying = null;
         _fallbackFrom = null;
+        _picked = s;
       }
       _tried.add(s.embedUrl);
       // The title bar waits for the new stream's quality, as at the start.

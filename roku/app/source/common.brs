@@ -340,10 +340,20 @@ function formatViewers(n as Dynamic) as String
     return Int((n + 500) / 1000).ToStr() + "k"
 end function
 
-' Match dates are unix milliseconds; beyond 32 bits, so go through a Double.
+' Match dates are unix milliseconds, beyond 32 bits (a LongInteger from the
+' JSON). Divided by 1000# the answer came out as a single-precision Float, its
+' seconds rounded to 128: 8:15 PM showed as 8:14 and 8:00 as 7:59
+' (2026-12-03). Whole-number division for a LongInteger, a Double otherwise.
 function matchSeconds(match as Object) as Integer
-    if match.date = invalid then return 0
-    return Int(match.date / 1000#)
+    d = match.date
+    if d = invalid then return 0
+    t = type(d)
+    if t = "roLongInteger" or t = "LongInteger" or t = "roInt" or t = "Integer" then
+        s% = d \ 1000&
+        return s%
+    end if
+    dd# = d
+    return Int(dd# / 1000#)
 end function
 
 function nowSeconds() as Integer

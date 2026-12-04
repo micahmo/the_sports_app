@@ -1922,6 +1922,17 @@ without playing until the 20 s stall reconnects, then the 12 s hold back:
   stream again by hand. Tested on the TV during ppv's segment outage
   (rounds at 30 s, refused each time). Phone/desktop didn't reach it in that
   outage: their player skips refused segments rather than failing.
+  From the stream *picked* since 2026-12-03, not the one that failed last:
+  started from that one, it became the stream picked, so the one really
+  picked was never looked for again. Before TNF the feeds 404'd until both
+  came up at once (19:37); the round, from SD (last to fail), played SD and
+  never offered HD. TV (`retryStream`, also OK) and phone/desktop (`_picked`;
+  their Retry button still reloads the page).
+- **Start times a minute early, TV** (2026-12-03). `matchSeconds` divided
+  the match's milliseconds (a LongInteger from the JSON) by `1000#`, and the
+  answer came out as a single-precision Float, its seconds rounded to 128:
+  8:15 PM read 8:14 (20:14:40), 8:00 read 7:59 (19:59:44). Whole-number
+  division now. Phone/desktop were right (Dart ints).
 - **The stream site down: wait on the stream** (2026-11-12, all three apps).
   ppv's stream pages were all down ~6 min (2026-11-08 12:04): the TV went
   through its reconnects, then fell back to other streams on the same site,
