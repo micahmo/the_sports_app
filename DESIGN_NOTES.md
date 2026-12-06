@@ -1905,6 +1905,23 @@ without playing until the 20 s stall reconnects, then the 12 s hold back:
      segment lengths, if longer: at 8 s flat it went off on a healthy 12.7
      Mbps stream of 5 s segments, 2026-11-30) with 6 s here, to find out
      why it stops.
+  12. Ran dry unpaused, black, with "3.4 s in hand" (2026-12-03 20:20:05,
+     TNF): 18 s missed in a playlist stall had restarted it at live
+     (20:19:07). The new start was counted from the restart's first moment,
+     but the old player runs on behind the poster until it's stopped (~0.5
+     s later), and a segment it asked for in that time (20:19:07.2) was
+     counted as the new player's. It then sat unread until it was dropped
+     ("stopped taking", 20:19:24), still counted, so at the next stall the
+     TV thought it had 3.4 s left when it had ~0.4, didn't pause, and the
+     Roku blanked. The new start now counts from when the old player is
+     stopped (onSwap), so what it asked for is the old player's: not
+     counted, and dropped at once. A first try took a dropped answer's
+     segment off the count instead; on 2026-12-06 13:16:43 it took off 9 s
+     the new player did have (it had asked for two of them too), so the TV
+     thought it had 6 s less than it did: likely why it paused at 13:20:02
+     with "0.9 s in hand" and 15 s here that the player wasn't asking for. The same drops came right after earlier restarts too (11-29
+     14:33:06): likely what the old "in-hand count after a jump" runs dry
+     were.
 - **A failed start leaves nothing running** (2026-11-11). ppv's segments
   were all refused by their CDN ("unauthorized resource", every game). Two
   things were left over from the start that failed: its "0%" stayed up between

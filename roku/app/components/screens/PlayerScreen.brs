@@ -637,7 +637,14 @@ sub onSwap()
     url = m.swapUrl
     m.swapUrl = ""
     m.video.control = "stop"
-    if m.swapTrim then m.task.trim = true
+    ' A new start of the player (restartAtLive), counted from here: the old one
+    ' runs on behind the poster until now, and what it asked for meanwhile was
+    ' counted as the new one's, then dropped unread (2026-12-03 20:19:07,
+    ' 2026-12-06 13:16:43).
+    if m.swapTrim then
+        m.task.startedAgain = m.task.startedAgain + 1
+        m.task.trim = true
+    end if
     m.swapTrim = false
     m.startFill = true
     muteForFill()
@@ -1890,9 +1897,9 @@ sub restartAtLive(skipShown as Boolean)
     ' Not under a hold still going: its black cover stayed up over the new
     ' player, sound and no picture, until its timer ran out (2026-10-25).
     if m.holding then endHold()
-    m.task.startedAgain = m.task.startedAgain + 1
-    ' (Asked for once the old player's stopped (onSwap): a playlist it fetched
-    ' meanwhile would have taken the newest few meant for the new one.)
+    ' (startedAgain and the trim come once the old player's stopped, in onSwap:
+    ' a playlist it fetched meanwhile would have taken the newest few meant for
+    ' the new one.)
     m.swapTrim = true
     m.task.skipSecs = 0
     m.afterRestart = true
