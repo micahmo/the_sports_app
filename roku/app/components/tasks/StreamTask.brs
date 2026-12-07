@@ -29,6 +29,8 @@ sub work()
     m.held = []
     m.counted = {}
     m.acctGen = 0
+    ' Holes in the picture's clock, by the segment after them (see noteHole).
+    m.holes = {}
     ' Segment downloads (see "segments" below): by URL, which transfer belongs to
     ' which URL, what's already been served, and a counter for file names.
     m.dl = {}
@@ -969,11 +971,18 @@ sub checkClock(u as String, path as String)
     ' over (2026-11-01 14:18:52 and 14:19:22).
     p = segPlace(u)
     if m.stampAt.Count() > 60 then m.stampAt = {}
-    m.stampAt[p.ToStr()] = {st: st, d: d}
+    cur = {st: st, d: d, u: u}
+    m.stampAt[p.ToStr()] = cur
     before = m.stampAt[(p - 1).ToStr()]
     after = m.stampAt[(p + 1).ToStr()]
-    if before <> invalid then clockGap(before, st)
-    if after <> invalid then clockGap({st: st, d: d}, after.st)
+    if before <> invalid then
+        clockGap(before, st)
+        noteHole(before, cur)
+    end if
+    if after <> invalid then
+        clockGap(cur, after.st)
+        noteHole(cur, after)
+    end if
     pred = invalid
     for each r in m.stamps
         if r.st < st and (pred = invalid or r.st > pred.st) then pred = r
@@ -1018,6 +1027,43 @@ sub noteRepeat(u as String)
         m.repeats = []
         m.top.repeating = m.top.repeating + 1
     end if
+end sub
+
+' A hole in the picture's clock between two segments next to each other in the
+' list (a, b: {st, d, u}), a missed segment's or the source's clock skipping:
+' the player's position jumps it, so it's counted as in hand with the segment
+' after it (creditHole). Not counted, every hole played over left the count
+' that much short: 12 s from three (3, 3 and 6 s) by 2026-12-06 14:23:24,
+' when it said 0.8 s with ~13 s in the player, and paused and nudged it 8
+' times in 20 s. Past 20 s it starts again at live (onJumped) and the count
+' with it.
+sub noteHole(a as Object, b as Object)
+    if a.u = invalid or b.u = invalid or a.d <= 0 then return
+    gap = (b.st - a.st) / 90000 - a.d
+    if gap < 0.5 or gap > 20 then return
+    if m.holes.Count() > 100 then m.holes = {}
+    m.holes[b.u] = {gap: gap, prev: a.u}
+    ' Finished out of order: the one after the hole already counted.
+    if m.counted[b.u] = m.acctGen then creditHole(b.u)
+end sub
+
+' The hole before segment u, counted as handed: only if the player now running
+' asked for the segment before it too. A new start at live begins after the
+' hole, so its position never jumps it.
+sub creditHole(u as String)
+    h = m.holes[u]
+    if h = invalid then return
+    m.holes.Delete(u)
+    if m.counted[h.prev] <> m.acctGen and not m.pend.DoesExist(h.prev) then return
+    print logTime(); "[stream] a "; Int(h.gap * 10) / 10; " s hole before this segment: counted as in hand"
+    place = segPlace(u)
+    for each e in m.held
+        if e.o = place then
+            e.d = e.d + h.gap
+            return
+        end if
+    end for
+    m.top.servedSecs = m.top.servedSecs + h.gap
 end sub
 
 ' The picture's clock from one segment (a, {st, d}) to the next in the list
@@ -1146,6 +1192,7 @@ sub countServed(u as String, ok as Boolean)
         if m.counted.Count() > 200 then m.counted = {}
         m.counted[u] = m.acctGen
         m.held.Push({o: segPlace(u), d: m.segDur[u]})
+        creditHole(u)
     end if
     m.pend.Delete(u)
     first = invalid

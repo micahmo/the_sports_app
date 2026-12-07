@@ -136,6 +136,8 @@ abstract final class PlayerTuning {
   static const int tvCrawlWindowMs = 20000;
   static const int tvCrawlFreshLinkMs = 30000;
   static const int tvCrawlSpreadMs = 5000;
+  static const int tvCrawlShortSecs = 6;
+  static const int tvCrawlHoldMs = 60000;
   static const int viewersRefreshMs = 30000;
   static const int outageRetrySecs = 30;
   static const int endedAfterMinutes = 120;

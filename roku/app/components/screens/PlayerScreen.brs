@@ -26,6 +26,7 @@ sub init()
     m.replayCheck.observeField("fire", "onReplayCheck")
     ' The picture not moving while the player says it's playing (see onStill).
     m.stillDim = false
+    m.crawlHeld = false
     m.stillTimer = m.top.createChild("Timer")
     m.stillTimer.duration = 1
     m.stillTimer.repeat = true
@@ -539,6 +540,7 @@ end function
 ' Play s in place of what's playing: the same screen, a fresh start. A pick from
 ' the streams row starts a new round of falling back; a fallback carries on.
 sub switchTo(s as Object, fallback as Boolean)
+    m.crawlHeld = false
     m.siteDown = false
     m.canRetry = false
     m.outageTimer.control = "stop"
@@ -1098,6 +1100,7 @@ sub onDryCheck()
     m.dryStill.Mark()
     m.quietSince.Mark()
     print logTime(); "[player] "; ahead; " s in hand: paused before running dry, on at "; m.dryResumeAt; " s ("; m.banked; " s banked)"
+    if crawlDue() then crawlFallBack()
 end sub
 
 sub endDryPause()
@@ -2102,18 +2105,52 @@ end sub
 ' 2026-11-30 22:48 and 22:54). Fallen back already, or with nothing else,
 ' reconnecting goes on as before (the fallback giving up for this would just
 ' go back and forth).
+' Only once the player is short (crawlShort): with 12.7 s in hand, playing
+' fine on segments a little over 4 s for 3 s each, it dropped HD for SD
+' (2026-12-06 16:11:25). Otherwise remembered for tvCrawlHoldMs: running short
+' or stalling in that time falls back then (crawlHeld).
 sub onCdnCrawl()
-    if m.task = invalid then return
-    if m.picked <> invalid and m.picked.embedUrl <> m.stream.embedUrl then return
+    crawlFallBack()
+end sub
+
+' True if it fell back.
+function crawlFallBack() as Boolean
+    if m.task = invalid then return false
+    if m.picked <> invalid and m.picked.embedUrl <> m.stream.embedUrl then return false
     other = false
     for each s in m.streams
         if s.embedUrl <> m.stream.embedUrl and not m.tried.DoesExist(s.embedUrl) then other = true
     end for
-    if not other then return
+    if not other then return false
+    if not crawlShort() then
+        if m.crawlAt = invalid then m.crawlAt = CreateObject("roTimespan")
+        m.crawlAt.Mark()
+        m.crawlHeld = true
+        print logTime(); "[player] "; streamLabel(m.stream); ": its video crawls on a fresh link too, but "; Int(inHand()); " s in hand: falling back only if it runs short"
+        return false
+    end if
+    m.crawlHeld = false
     print logTime(); "[player] "; streamLabel(m.stream); ": its video crawls on a fresh link too: falling back now"
     m.restarts = 3
     reconnect("The stream's video comes too slowly")
-end sub
+    return true
+end function
+
+function inHand() as Float
+    return m.task.servedSecs - m.served0 - m.video.position
+end function
+
+function crawlShort() as Boolean
+    if m.dryPaused or m.video.state = "buffering" then return true
+    return inHand() < appPlayer().tvCrawlShortSecs
+end function
+
+' A crawl remembered (onCdnCrawl) and the player now short: fall back.
+function crawlDue() as Boolean
+    if m.crawlHeld <> true or m.crawlAt = invalid then return false
+    m.crawlHeld = false
+    return m.crawlAt.TotalMilliseconds() <= appPlayer().tvCrawlHoldMs
+end function
 
 sub onRepeating()
     if m.task = invalid then return
@@ -2135,6 +2172,9 @@ sub onStall()
     if m.picked <> invalid and m.picked.embedUrl <> m.stream.embedUrl and not m.sharedOutage then
         print logTime(); "[player] the stream fallen back to stalled too: back to "; streamLabel(m.picked); " once it works"
         m.sharedOutage = true
+    end if
+    if crawlDue() then
+        if crawlFallBack() then return
     end if
     reconnect("The stream stalled")
 end sub

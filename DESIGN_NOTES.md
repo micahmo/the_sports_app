@@ -1922,6 +1922,28 @@ without playing until the 20 s stall reconnects, then the 12 s hold back:
      with "0.9 s in hand" and 15 s here that the player wasn't asking for. The same drops came right after earlier restarts too (11-29
      14:33:06): likely what the old "in-hand count after a jump" runs dry
      were.
+  13. Paused and nudged 8 times in 20 s (2026-12-06 14:23:24-14:23:45):
+     the count said 0.3-0.8 s in hand while the player held ~13 s (15 s
+     here it wasn't asking for, and it played on between pauses). Three
+     holes in the picture's clock since the last restart (a missed segment
+     at 13:56:10, 3 s; clock skips at 14:03:39 and 14:03:48, 3 and 6 s):
+     the player's position jumps each, and nothing counted them, so the
+     count fell 12 s short. The nudge-then-restart never came, as the
+     player took a segment during each nudge. A hole between two segments
+     next to each other in the list is now counted as in hand with the
+     segment after it (`noteHole`, `creditHole`), only when the player now
+     running asked for the one before it too, and only up to 20 s (past
+     that it starts again at live).
+  14. Dropped HD for SD with 12.7 s in hand, playing fine (2026-12-06
+     16:11:25): 3 s segments came in 4.0-4.8 s, three slow in 20 s found
+     a fresh link, three more on it read as the video's servers crawling,
+     and it fell back at once. The fallback for a crawl now waits until
+     the player is short (paused before running dry, buffering, or under
+     tvCrawlShortSecs in hand); till then the crawl is remembered for
+     tvCrawlHoldMs, and running short or stalling within that falls back
+     then. The HD offer back took two back checks a minute apart, and the
+     first one's segment was itself slower than it plays (16:12:45), so it
+     hadn't come by 16:14.
 - **A failed start leaves nothing running** (2026-11-11). ppv's segments
   were all refused by their CDN ("unauthorized resource", every game). Two
   things were left over from the start that failed: its "0%" stayed up between
