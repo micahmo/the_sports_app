@@ -147,6 +147,8 @@ abstract final class PlayerTuning {
   static const int audioCheckMisses = 3;
   static const int freezeDimPercent = 60;
   static const int freezeSpinnerMs = 1000;
+  static const int tvFreezeSpinnerMs = 750;
+  static const int tvListStillMs = 12000;
 }
 
 /// Screen spacing, in pixels of a 1920-wide TV screen (see the JSON).

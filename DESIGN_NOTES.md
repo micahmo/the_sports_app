@@ -1351,6 +1351,20 @@ shortens nothing; it says it's a freeze. It comes down when the picture
 moves, or is left to whatever the player goes to next (buffering, our pause,
 a reconnect).
 
+On the TV the check runs every 0.1 s, off the position's own steps: the Roku
+player moves `position` every 0.5 s whatever `notificationInterval` says (0.1
+was accepted and ignored; measured 2026-12-12, 10-11 steps per 5 s, the
+longest gap ~540 ms). So the spinner goes up once the position has stood
+`tvFreezeSpinnerMs` (750 ms); 400 ms caught the normal steps and flashed the
+dim twice a second. Within 5 s of one coming down it needs 2 s, so the
+screen can't toggle quickly. It comes down at the first step after. Coming
+out of our own pause the spinner comes down as the player is told to play,
+not at the first step: held until then (2026-12-11..13) it stayed half a
+second or more over moving video. Paused before running dry, if the player
+runs out anyway, plays a moment and pauses again, the pause's dim and
+spinner go back up (its "playing" had taken them down, and on 2026-12-13
+16:40 the picture sat frozen 47 s with nothing over it).
+
 ### Emoji in titles (TV)
 
 The TV's fonts have no emoji, and a Label has one font with no fallback, so
@@ -1443,6 +1457,15 @@ Three in 20 s turned up in the kept logs only then and in the 11-21 CDN outage
 healthy stream, though single slow segments are common (23 on 11-08).
 Phone/desktop: not built (no stream server, see below).
 
+**A playlist that answers but stops moving** (TV, 2026-12-12). ppv's
+playlist sometimes answers every 2 s in ~0.1 s with nothing new for 25 s
+(2026-12-06 13:43), and a fresh session had segments at once; only the
+stall's 20 s found that. Now `tvListStillMs` (12 s) of answered playlists
+with no new segment finds a new link in the background as a crawl does
+(`noteListMoving`), not on a link younger than `tvCrawlFreshLinkMs`, at
+most every `tvRoamEveryMs`. Seen 2026-12-13 17:22:50: switched in 3.9 s,
+no pause.
+
 Installed that evening, it switched at 22:45:39 and the game played on. At
 22:48 the CDN crawled for every link on every server: the new link was as
 slow, and each reconnect's StreamTask found yet another link 5 s in, which
@@ -1533,7 +1556,12 @@ addresses, so the first match against a stamp from before it takes the stamp
 over instead of counting: the repeats' own signs of trouble bring a new link
 after three, and staged on the TV (2026-11-25) every repeat after it matched
 an old stamp, so the count stopped at three. Staged with that fixed, six
-repeats gave the stream up 18 s after the first. TV only: phone and desktop
+repeats gave the stream up 18 s after the first. On 2026-12-12 (18:24)
+Army-Navy HD looped 4-5 segments every ~30 s, the same bytes under new
+picture stamps, even on a fresh link, so the stamp match missed it; a
+segment is now also a repeat when its size and three 32-byte samples (at
+30/50/70% of it) match one already sent on the link (`sameVideo`). Seen live
+2026-12-13 16:40: six in 90 s on RedZone HD, which fell back to SD. TV only: phone and desktop
 play through hls.js in the page, which would need its own check.
 
 ### A game that has ended (all apps)
@@ -1933,7 +1961,15 @@ without playing until the 20 s stall reconnects, then the 12 s hold back:
      next to each other in the list is now counted as in hand with the
      segment after it (`noteHole`, `creditHole`), only when the player now
      running asked for the one before it too, and only up to 20 s (past
-     that it starts again at live).
+     that it starts again at live). PlayerScreen leaves each such
+     hole (`hole` field) out of the count until the position jumps over
+     it: the Roku player either freezes at a hole and then jumps, or plays
+     straight across with no jump (8 s holes, 2026-12-12 17:14:44), and
+     counted ahead the second left the count 8 s high and it ran dry
+     (17:23:05). A jump adds back only as much as holes left out account
+     for (`holeOwed`); placing holes by where they should be, a few seconds
+     off, had read jumps as crossings, and the count fell to 0.5 s with
+     18 s in the player (2026-12-13 17:18: five pauses, then a new player).
   14. Dropped HD for SD with 12.7 s in hand, playing fine (2026-12-06
      16:11:25): 3 s segments came in 4.0-4.8 s, three slow in 20 s found
      a fresh link, three more on it read as the video's servers crawling,
@@ -1941,7 +1977,8 @@ without playing until the 20 s stall reconnects, then the 12 s hold back:
      the player is short (paused before running dry, buffering, or under
      tvCrawlShortSecs in hand); till then the crawl is remembered for
      tvCrawlHoldMs, and running short or stalling within that falls back
-     then. The HD offer back took two back checks a minute apart, and the
+     then. The start's fill pause isn't short (2026-12-10 01:47:50: HD
+     taken back crawled 14 s in with ~20 s in hand and fell back at once). The HD offer back took two back checks a minute apart, and the
      first one's segment was itself slower than it plays (16:12:45), so it
      hadn't come by 16:14.
 - **A failed start leaves nothing running** (2026-11-11). ppv's segments

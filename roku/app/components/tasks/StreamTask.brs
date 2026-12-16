@@ -39,6 +39,8 @@ sub work()
     m.fileSeq = 0
     ' The last few segments' picture clocks (checkClock).
     m.stamps = []
+    ' Recent segments' video, to catch one sent again (see sameVideo).
+    m.prints = []
     ' Segments repeating video already sent (see noteRepeat), and when.
     m.repeated = {}
     m.repeats = []
@@ -88,6 +90,12 @@ sub work()
     m.crawl = []
     m.crawlAt = invalid
     m.crawlMint = false
+    ' The newest segment the source's playlist lists, and since when (see
+    ' noteListMoving).
+    m.listNewest = -1
+    m.listMoved = CreateObject("roTimespan")
+    m.stillMintAt = invalid
+    m.stillSaid = false
     ' How long the link has been the one in use (since this start or the
     ' last switch), and whether crawling on it has been said (noteCrawl).
     m.linkAge = CreateObject("roTimespan")
@@ -552,6 +560,7 @@ sub playlistFetched(f as Object, text as Dynamic)
     else
         result = rewritePlaylist(f.url, text)
         m.linkDead = false
+        noteListMoving(text)
         print logTime(); "[stream] playlist "; f.started.TotalMilliseconds(); " ms"
     end if
     for each w in m.plWaiters
@@ -665,6 +674,53 @@ sub noteCrawl()
     if m.minter = invalid then m.crawlMint = false
 end sub
 
+' A playlist that answers, quickly even, but lists nothing new: noteTrouble
+' hears only slow or missing answers, so the TV waited out the stall's 20 s.
+' On 2026-12-06 (13:43:12-13:43:38) playlists came every 4 s in ~0.1 s with
+' one new segment in ~25 s; it paused, spun, reconnected, and a fresh session
+' on the same server had segments at once (~35 s of spinner and poster; 16 s
+' of nothing new 2026-10-31 14:34, two pauses). So tvListStillMs with nothing
+' new finds a new link in the background, on any server, and switches to it,
+' as crawling segments do: well before the TV runs dry. Not on a link found
+' within tvCrawlFreshLinkMs (still there, it's the source itself), and at most
+' every tvRoamEveryMs.
+sub noteListMoving(text as String)
+    seq = -1
+    n = 0
+    for each line in text.Split(Chr(10))
+        line = line.Trim()
+        if Left(line, 22) = "#EXT-X-MEDIA-SEQUENCE:" then
+            seq = Mid(line, 23).Trim().ToInt()
+        else if line <> "" and Left(line, 1) <> "#" then
+            n = n + 1
+        end if
+    end for
+    if seq < 0 or n = 0 then return
+    newest = seq + n - 1
+    ' Moved on, or numbered anew (a new start of the source's list).
+    if m.listNewest < 0 or newest > m.listNewest or newest < m.listNewest - 100 then
+        m.listNewest = newest
+        m.listMoved.Mark()
+        m.stillSaid = false
+        return
+    end if
+    p = appPlayer()
+    still = m.listMoved.TotalMilliseconds()
+    if still < p.tvListStillMs or m.minter <> invalid then return
+    if m.linkAge.TotalMilliseconds() < p.tvCrawlFreshLinkMs then
+        if not m.stillSaid then print logTime(); "[stream] nothing new in the playlist for "; Int(still / 1000); " s on a link "; Int(m.linkAge.TotalMilliseconds() / 1000); " s old: the source itself"
+        m.stillSaid = true
+        return
+    end if
+    now = m.troubleClock.TotalMilliseconds()
+    if m.stillMintAt <> invalid and now - m.stillMintAt < p.tvRoamEveryMs then return
+    m.stillMintAt = now
+    ' (Any server, and switched to, as for crawling.)
+    m.crawlMint = true
+    startMint("the playlist stopped moving (" + Int(still / 1000).ToStr() + " s with nothing new)")
+    if m.minter = invalid then m.crawlMint = false
+end sub
+
 ' The new link, if there is one: use it and its session from here on.
 sub onMinted(r as Object)
     m.minter = invalid
@@ -716,6 +772,9 @@ sub onMinted(r as Object)
     m.linkAge.Mark()
     m.cdnSaid = false
     m.crawl = []
+    m.listNewest = -1
+    m.listMoved.Mark()
+    m.stillSaid = false
     m.sid = r.sid
     m.playlistUrl = r.url
     rememberSession(m.driver, m.sid)
@@ -829,7 +888,14 @@ sub onDownload(ev as Object)
     end if
     code = ev.GetResponseCode()
     if mine.page <> invalid and code = 200 then code = pageSegment(ev.GetString(), mine.path)
+    ' Only the fake WebP header, no video (72 bytes): failed like an error.
+    empty = code = 200 and tsStart(mine.path) < 0
+    if empty then
+        print logTime(); "[stream] segment empty ("; badHead(mine.path); ") "; tailOf(u)
+        code = 204
+    end if
     if code = 200 then
+        if d.retries > 0 then print logTime(); "[stream] segment came on try "; d.retries + 1; " "; tailOf(u)
         m.anyGot = true
         m.lostRun = 0
         d.done = true
@@ -884,6 +950,10 @@ sub onDownload(ev as Object)
     ' tries held the player at it, a spinner each time (admin, 2026-10-21, a
     ' refused segment every few); a quick end and it plays over the gap.
     if code = 403 and d.pageFailed then delays = [500, 1000]
+    ' Empty: not tried again. It stays empty: 4 rounds over 16 s (1 and 2 s
+    ' apart, the player asking again after each) all came empty, and the
+    ' player, waiting 3.5 s a round, ran dry (2026-12-10 01:39:34).
+    if code = 204 then delays = []
     if d.retries < delays.Count() then
         d.retryIn = delays[d.retries]
         d.retries = d.retries + 1
@@ -919,6 +989,43 @@ sub onDownload(ev as Object)
     m.dl.Delete(u)
 end sub
 
+' A segment that's one already sent under another address, its clock stamped
+' anew: Army-Navy's HD feed sent the same 4-5 segments round and round from
+' 2026-12-12 18:23:50, the same sizes to the byte, each time "5 s on" by its
+' clock, so checkClock never saw a repeat, and the TV showed the same 20 s
+' again and again, pausing between, even on a fresh link. So the video itself
+' is compared too: the size and three short runs from inside it (the clock
+' sits in headers between them). As checkClock: the first time a new link
+' lists video already here, it's that link's copy, not a repeat.
+function sameVideo(u as String, path as String) as Boolean
+    st = CreateObject("roFileSystem").Stat(path)
+    if st = invalid or st.size = invalid or st.size < 100000 then return false
+    size = st.size
+    marks = ""
+    for each f in [0.3, 0.5, 0.7]
+        b = CreateObject("roByteArray")
+        b.ReadFile(path, Int(size * f), 32)
+        marks = marks + b.ToHexString() + "|"
+    end for
+    key = size.ToStr() + "|" + marks
+    for each r in m.prints
+        if r.k = key then
+            if r.link <> m.top.newLink then
+                r.u = u
+                r.link = m.top.newLink
+            else if r.u <> u then
+                print logTime(); "[stream] same video as a segment already sent (size "; size; ")"
+                noteRepeat(u)
+                return true
+            end if
+            return false
+        end if
+    end for
+    m.prints.Push({k: key, u: u, link: m.top.newLink})
+    if m.prints.Count() > 30 then m.prints.Shift()
+    return false
+end function
+
 ' Whether the picture's own clock carries on from the segment before, logged
 ' when it doesn't. After the source stalls it sometimes comes back having
 ' skipped some of the game (6.7 s, 2026-10-15) with its numbering unbroken,
@@ -929,6 +1036,7 @@ end sub
 ' once, or a second copy), so each is compared with its neighbors in the list
 ' (clockGap), and only a jump of more than a segment counts.
 sub checkClock(u as String, path as String)
+    if sameVideo(u, path) then return
     head = CreateObject("roByteArray")
     head.ReadFile(path, 0, 2048 + 188 * 200)
     off = -1
@@ -1036,7 +1144,11 @@ end sub
 ' that much short: 12 s from three (3, 3 and 6 s) by 2026-12-06 14:23:24,
 ' when it said 0.8 s with ~13 s in the player, and paused and nudged it 8
 ' times in 20 s. Past 20 s it starts again at live (onJumped) and the count
-' with it.
+' with it. But the player sometimes plays straight from one side to the other
+' instead, its position never jumping (8 s holes, 2026-12-12 17:14:44 and
+' 17:24:54), and the count read that much high: it ran dry with "8 s in
+' hand". So each one counted is told to PlayerScreen (hole: where and how
+' long), which takes it back out if the position goes through it.
 sub noteHole(a as Object, b as Object)
     if a.u = invalid or b.u = invalid or a.d <= 0 then return
     gap = (b.st - a.st) / 90000 - a.d
@@ -1060,9 +1172,14 @@ sub creditHole(u as String)
     for each e in m.held
         if e.o = place then
             e.d = e.d + h.gap
+            e.hole = h.gap
             return
         end if
     end for
+    ' Already handed: the hole is before that segment's own seconds.
+    at = m.top.servedSecs
+    if m.segDur[u] <> invalid then at = at - m.segDur[u]
+    m.top.hole = {at: at, gap: h.gap}
     m.top.servedSecs = m.top.servedSecs + h.gap
 end sub
 
@@ -1134,13 +1251,13 @@ sub serveSegment(u as String)
         finish(sock)
     end for
     if ba = invalid then
-        print logTime(); "[stream] segment FAILED (not MPEG-TS)"
+        print logTime(); "[stream] segment FAILED (not MPEG-TS): "; badHead(d.file); " after "; d.took; " ms, "; tailOf(u)
     else
         ' How long the download took, and whether it was ready when the player
         ' asked (prefetched) or the player waited for it.
         how = "ready"
         if d.asked <> invalid then how = "waited " + d.asked.TotalMilliseconds().ToStr() + " ms"
-        print logTime(); "[stream] segment  "; ba.Count(); " bytes  "; d.took; " ms ("; how; ")"
+        print logTime(); "[stream] segment  "; ba.Count(); " bytes  "; d.took; " ms ("; how; ") "; tailOf(u)
         measure(u, ba)
     end if
     DeleteFile(d.file)
@@ -1201,7 +1318,13 @@ sub countServed(u as String, ok as Boolean)
     end for
     keep = []
     for each h in m.held
-        if first = invalid or h.o < first then m.top.servedSecs = m.top.servedSecs + h.d else keep.Push(h)
+        if first = invalid or h.o < first then
+            ' (The hole comes before the segment's own seconds.)
+            if h.hole <> invalid then m.top.hole = {at: m.top.servedSecs, gap: h.hole}
+            m.top.servedSecs = m.top.servedSecs + h.d
+        else
+            keep.Push(h)
+        end if
     end for
     m.held = keep
 end sub
@@ -1225,7 +1348,7 @@ function askSegment(sock as Object, u as String) as Boolean
     ' A replay in the making: after running dry the player starts again ~3
     ' segments from the end of the list, and with the source stalled those are
     ' ones it has played (~20 s again, 2026-10-17 and -18). Logged, to see when.
-    if m.served.DoesExist(u) then print logTime(); "[stream] the player asked again for a segment it had"
+    if m.served.DoesExist(u) then print logTime(); "[stream] the player asked again for a segment it had: "; tailOf(u)
     m.segAsked = u
     if m.segAskedAt = invalid then m.segAskedAt = CreateObject("roTimespan")
     m.segAskedAt.Mark()
@@ -1292,19 +1415,43 @@ function playerWaiting() as Boolean
     return false
 end function
 
+' What a segment that isn't MPEG-TS holds: its size and first bytes (hex, and
+' as text when they read as text).
+function badHead(path as String) as String
+    st = CreateObject("roFileSystem").Stat(path)
+    if st = invalid or st.size = invalid then return "no file"
+    size = st.size
+    head = CreateObject("roByteArray")
+    head.ReadFile(path, 0, 48)
+    txt = ""
+    for each b in head
+        if b >= 32 and b < 127 then txt = txt + Chr(b) else txt = txt + "."
+    end for
+    return size.ToStr() + " bytes, " + head.ToHexString() + " (" + txt + ")"
+end function
+
+' A segment's place in the list, to tell segments apart in the log (their
+' links' ends repeat).
+function tailOf(u as String) as String
+    return "#" + segPlace(u).ToStr()
+end function
+
+' Where the MPEG-TS starts in a downloaded segment (past its fake WebP
+' header), or -1 if it holds none.
+function tsStart(path as String) as Integer
+    head = CreateObject("roByteArray")
+    head.ReadFile(path, 0, 2048)
+    for i = 0 to head.Count() - 377
+        if head[i] = &h47 and head[i + 188] = &h47 and head[i + 376] = &h47 then return i
+    end for
+    return -1
+end function
+
 ' A downloaded segment minus its fake WebP header: plain MPEG-TS.
 function strippedSegment(path as String) as Dynamic
     size = CreateObject("roFileSystem").Stat(path).size
     if size = invalid then return invalid
-    head = CreateObject("roByteArray")
-    head.ReadFile(path, 0, 2048)
-    off = -1
-    for i = 0 to head.Count() - 377
-        if head[i] = &h47 and head[i + 188] = &h47 and head[i + 376] = &h47 then
-            off = i
-            exit for
-        end if
-    end for
+    off = tsStart(path)
     if off < 0 then return invalid
     ba = CreateObject("roByteArray")
     ba.ReadFile(path, off, size - off)

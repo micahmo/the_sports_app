@@ -27,8 +27,18 @@ sub init()
     ' The picture not moving while the player says it's playing (see onStill).
     m.stillDim = false
     m.crawlHeld = false
+    ' The spinner goes up and down with the picture itself: its position as
+    ' each step comes (read on a 1 s check, the spinner went up 1-2 s into a
+    ' freeze and stayed up to 1.5 s over a moving picture). The player steps
+    ' it every 0.5 s whatever notificationInterval says (0.1 was taken and
+    ' ignored, 2026-12-12), so that's as soon as either can be known.
+    m.video.observeField("position", "onPosition")
+    ' When a freeze's spinner last came down (see onStill).
+    m.freezeOff = invalid
+    m.moved = CreateObject("roTimespan")
+    m.stillLogged = false
     m.stillTimer = m.top.createChild("Timer")
-    m.stillTimer.duration = 1
+    m.stillTimer.duration = 0.1
     m.stillTimer.repeat = true
     m.stillTimer.observeField("fire", "onStill")
     m.stillTimer.control = "start"
@@ -50,6 +60,7 @@ sub init()
     m.quietSince = CreateObject("roTimespan")
     m.keptPicture = false
     m.served0 = 0
+    m.holeOwed = 0
     ' The stream site's pages don't answer (see onError).
     m.siteDown = false
     ' The player stopped a moment after the poster's up (see startOver).
@@ -67,7 +78,6 @@ sub init()
     m.dryCheck.repeat = true
     m.dryCheck.observeField("fire", "onDryCheck")
     m.dryCheck.control = "start"
-    m.stillFor = 0
     m.lostTimer = m.top.createChild("Timer")
     m.lostTimer.duration = 2
     m.lostTimer.observeField("fire", "onLostTimer")
@@ -245,6 +255,7 @@ sub start()
     m.task.observeField("newLink", "onNewLink")
     m.task.observeField("repeating", "onRepeating")
     m.task.observeField("cdnCrawl", "onCdnCrawl")
+    m.task.observeField("hole", "onHole")
     m.task.siteWasDown = m.siteDown
     m.task.control = "run"
 end sub
@@ -615,6 +626,7 @@ sub onStreamUrl()
         return
     end if
     m.served0 = m.task.servedSecs
+    m.holeOwed = 0
     m.video.content = streamContent(m.task.streamUrl)
     ' Our spinner and the last status stay up until it plays (onVideoState).
     m.video.control = "play"
@@ -651,6 +663,7 @@ sub onSwap()
     m.startFill = true
     muteForFill()
     m.served0 = m.task.servedSecs
+    m.holeOwed = 0
     m.video.content = streamContent(url)
     ' Our spinner and the last status stay up until it plays (onVideoState).
     m.video.control = "play"
@@ -802,7 +815,7 @@ sub onVideoState()
         end if
     end if
     if st = "playing" then
-        hideStatus()
+        if not m.dryPaused then hideStatus()
         m.stall.control = "stop"
         m.stuck.control = "stop"
         m.restarted = false
@@ -852,8 +865,16 @@ sub onVideoState()
         if m.recorded and not m.afterRestart and m.lostAt <> invalid then
             if m.lostAt.TotalSeconds() < 40 then m.lostTimer.control = "start"
         end if
-    else if st = "paused" and (m.holding or m.dryPaused or m.status.visible) then
-        ' (holding back, paused before running dry, or for something else)
+    else if st = "paused" and m.dryPaused then
+        ' Paused before running dry, it ran out anyway and buffered (the poster
+        ' up), then played a moment and paused again, still told to: its
+        ' "playing" had taken the spinner down, and the picture sat frozen
+        ' with nothing on it for 47 s (2026-12-13 16:40:07). The pause's look
+        ' back up.
+        m.dryDim.visible = not m.backdrop.visible
+        showSpinner()
+    else if st = "paused" and (m.holding or m.status.visible) then
+        ' (holding back, or paused for something else)
     else if st = "paused" then
         hideStatus()
     else if st = "error" then
@@ -1043,8 +1064,7 @@ sub onDryCheck()
             else
                 print logTime(); "[player] "; Int(ahead); " s in hand: on again"
             end if
-            endDryPause()
-            m.video.control = "resume"
+            resumeFromDry()
         end if
         return
     end if
@@ -1111,6 +1131,14 @@ sub endDryPause()
     m.stall.control = "stop"
     unmuteFill()
     hideStatus()
+end sub
+
+' On from a pause, the spinner down as it's told to play. (Kept up until the
+' position moved, it stayed over the moving picture: the position steps every
+' 0.5 s, and the user saw "a delay on both sides", 2026-12-13.)
+sub resumeFromDry()
+    endDryPause()
+    m.video.control = "resume"
 end sub
 
 ' Paused at its first "playing" until it has the cushion in hand (see
@@ -1182,8 +1210,7 @@ sub onPctTick()
         m.pctTimer.control = "stop"
         m.fillFinishing = false
         m.fillAll = false
-        endDryPause()
-        m.video.control = "resume"
+        resumeFromDry()
         return
     end if
     gap = m.pctTarget - m.pctShown
@@ -1985,15 +2012,64 @@ sub onLostTimer()
     restartAtLive(false)
 end sub
 
-' Each second: the player says "playing" but its position hasn't moved in
-' 10 s. Seen 2026-10-25 21:47: the source's playlist stood still, the
-' picture stopped, and the player never said "buffering", so the stall
-' reconnect (which starts on buffering) never came; it sat frozen until the
-' stream was picked again, which played at once on a fresh link.
+' A hole StreamTask counted as in hand (see its noteHole): left out of the
+' count until the position jumps over it (onPosition). The player either
+' freezes at a hole and then jumps, or plays straight across with no jump;
+' counted ahead of time, the second left the count high and it ran dry, and
+' placing the hole by its expected position, a few seconds off, read some
+' jumps as crossings and left the count low.
+sub onHole()
+    h = m.task.hole
+    if h = invalid or h.gap = invalid then return
+    m.served0 = m.served0 + h.gap
+    m.holeOwed = m.holeOwed + h.gap
+end sub
+
+' The picture moved: a freeze's spinner comes down now, not at the next check.
+sub onPosition()
+    p = m.video.position
+    if p = m.stillPos then return
+    last = m.stillPos
+    m.stillPos = p
+    ms = m.moved.TotalMilliseconds()
+    m.moved.Mark()
+    ' The position jumping ahead more than its 0.5 s step (over a hole, at once
+    ' or after freezing at it): seconds it didn't play out of what it holds,
+    ' counted as handed so the count doesn't fall by them. Played straight
+    ' across instead, it never jumps, and the hole stays uncounted (onHole).
+    if last >= 0 and not m.seeking and m.video.state = "playing" then
+        ' Only as much as the holes left out account for: a jump over video
+        ' it held is played out of what it holds.
+        jump = p - last - 0.5
+        if jump > m.holeOwed then jump = m.holeOwed
+        if jump > 0.7 then
+            m.served0 = m.served0 - jump
+            m.holeOwed = m.holeOwed - jump
+            print logTime(); "[player] position jumped "; Int(jump * 10) / 10; " s ahead over a hole: counted as in hand"
+        end if
+    end if
+    if m.video.state <> "playing" or m.holding then return
+    ' (How long the picture stood, past the 0.5 s step: freezes, and how far
+    ' its steps wander, for tvFreezeSpinnerMs.)
+    if ms >= 650 then print logTime(); "[player] picture moving again after "; ms; " ms"
+    if m.stillDim then
+        m.freezeOff = CreateObject("roTimespan")
+        print logTime(); "[player] picture moving: spinner down"
+        m.stillDim = false
+        m.dryDim.visible = false
+        hideStatus()
+    end if
+end sub
+
+' Every 0.1 s: the player says "playing" but the picture hasn't moved.
+' Seen 2026-10-25 21:47: the source's playlist stood still, the picture
+' stopped, and the player never said "buffering", so the stall reconnect
+' (which starts on buffering) never came; it sat frozen until the stream was
+' picked again, which played at once on a fresh link. So 10 s of it reconnects.
 sub onStill()
     if m.video.state <> "playing" or m.holding or m.task = invalid then
-        m.stillFor = 0
-        m.stillPos = -1
+        m.moved.Mark()
+        m.stillLogged = false
         ' Whatever it went to has its own spinner (or none); the dim stays
         ' only for the pause before running dry, or a reconnect's kept picture.
         if m.stillDim then
@@ -2002,34 +2078,36 @@ sub onStill()
         end if
         return
     end if
-    p = m.video.position
-    if p <> m.stillPos then
-        m.stillPos = p
-        m.stillFor = 0
-        if m.stillDim then
-            m.stillDim = false
-            m.dryDim.visible = false
-            hideStatus()
-        end if
-        return
-    end if
-    m.stillFor = m.stillFor + 1
+    ms = m.moved.TotalMilliseconds()
     ' Frozen while "playing" (the player reaching a hole a missed segment
     ' left holds the last frame and never says buffering): dimmed with the
-    ' spinner, as a freeze is on phone and desktop, after freezeSpinnerMs
-    ' (whole seconds here). It shortens nothing; the user sat watching a still
-    ' picture with nothing said, after a spinner had just gone (2026-11-26
-    ' 13:11:56).
-    if not m.stillDim and not m.dryPaused and m.stillFor * 1000 >= appPlayer().freezeSpinnerMs then
+    ' spinner, as a freeze is on phone and desktop. It shortens nothing; the
+    ' user sat watching a still picture with nothing said, after a spinner
+    ' had just gone (2026-11-26 13:11:56). Soon enough to read as one thing
+    ' with the freeze: 1-2 s of still picture, then a spinner, was "one or
+    ' the other" (2026-12-11). A step late by more than tvFreezeSpinnerMs
+    ' (the player's 0.5 s and a margin) is a freeze. Never flashing: within
+    ' 5 s of one coming down, the next waits for 2 s of still picture (400 ms,
+    ' under the 0.5 s step, put it up and down twice a second, 2026-12-12).
+    need = appPlayer().tvFreezeSpinnerMs
+    if m.freezeOff <> invalid then
+        if m.freezeOff.TotalMilliseconds() < 5000 then need = 2000
+    end if
+    if not m.stillDim and not m.dryPaused and ms >= need then
         m.stillDim = true
         m.dryDim.visible = not m.backdrop.visible
         showSpinner()
+        print logTime(); "[player] picture still "; ms; " ms while playing: spinner"
     end if
     ' A freeze the player doesn't call buffering ("freeze, no spinner",
     ' 2026-11-09 14:45): what the count said, once.
-    if m.stillFor = 2 and not m.dryPaused then print logTime(); "[player] picture still 2 s while playing; in hand by the count: "; m.task.servedSecs - m.served0 - m.video.position; " s ("; m.task.readySecs; " s more here)"
-    if m.stillFor < 10 then return
-    m.stillFor = 0
+    if ms >= 2000 and not m.stillLogged and not m.dryPaused then
+        m.stillLogged = true
+        print logTime(); "[player] picture still 2 s while playing; in hand by the count: "; m.task.servedSecs - m.served0 - m.video.position; " s ("; m.task.readySecs; " s more here)"
+    end if
+    if ms < 10000 then return
+    m.moved.Mark()
+    m.stillLogged = false
     m.stillPos = -1
     print logTime(); "[player] the picture hasn't moved in 10 s while playing"
     reconnect("The picture stopped")
@@ -2141,7 +2219,9 @@ function inHand() as Float
 end function
 
 function crawlShort() as Boolean
-    if m.dryPaused or m.video.state = "buffering" then return true
+    ' The start's fill is a pause too, but with what's in hand counted: it
+    ' fell back from it with ~20 s in hand (2026-12-10 01:47:50).
+    if m.video.state = "buffering" or (m.dryPaused and not m.fillAll) then return true
     return inHand() < appPlayer().tvCrawlShortSecs
 end function
 

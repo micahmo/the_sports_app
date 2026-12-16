@@ -57,6 +57,7 @@
     <!-- Counts the times segments crawled on a link just found: the video's
          servers, not the link (see noteCrawl). -->
     <field id="cdnCrawl" type="integer" alwaysNotify="true" />
+        <field id="hole" type="assocarray" alwaysNotify="true" />
   </interface>
   <script type="text/brightscript" uri="pkg:/source/webdriver.brs" />
   <script type="text/brightscript" uri="pkg:/source/streamlink.brs" />
