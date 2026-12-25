@@ -7,16 +7,23 @@ import '../api/models.dart';
 import '../api/backend.dart';
 import '../generated/app_data.dart';
 import '../theme.dart';
+import '../tv.dart';
+import 'focus_ink.dart';
 
 /// A mouse-and-keyboard platform, where sideways-swiping rows don't work.
 bool get isDesktop => Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
 /// Pull to refresh is for phones. Desktop has a refresh button, and a
 /// trackpad's scroll counts as a drag, so scrolling past the top would refresh.
-bool pullToRefresh(ScrollNotification n) => !isDesktop && defaultScrollNotificationPredicate(n);
+/// A TV has the button too.
+bool pullToRefresh(ScrollNotification n) => !isDesktop && !onTv && defaultScrollNotificationPredicate(n);
 
 /// From this width, screens lay out for a desktop window rather than a phone.
 const double kWideLayout = 900;
+
+/// Whether a screen this wide lays out side by side. A TV always does: it's a
+/// little under kWideLayout once clear of the screen's edges.
+bool isWide(double width) => onTv || width >= kWideLayout;
 
 /// The widest a screen gets: on a bigger window every screen but the player
 /// sits in one centred frame this wide, so titles, buttons and content line up
@@ -24,11 +31,12 @@ const double kWideLayout = 900;
 const double kFrameWidth = 1360;
 
 /// Desktop spacing like the TV's: TvLayout's pixels of a 1920-wide screen, as
-/// the same share of the frame.
-double tvSpacing(int tvPixels) => tvPixels * kFrameWidth / 1920;
+/// the same share of the frame. (An Android TV is 960 wide.)
+double tvSpacing(int tvPixels) => tvPixels * (onTv ? 960 : kFrameWidth) / 1920;
 
-/// Whether a screen this wide is a desktop window laid out like the TV.
-bool tvSpaced(BuildContext context) => isDesktop && MediaQuery.sizeOf(context).width >= kWideLayout;
+/// Whether a screen this wide is laid out like the Roku: a desktop window, or
+/// an Android TV.
+bool tvSpaced(BuildContext context) => onTv || isDesktop && MediaQuery.sizeOf(context).width >= kWideLayout;
 
 /// A screen inside the shared frame (kFrameWidth), the window's background
 /// either side. On desktop windows the title sits as far from the top as from
@@ -41,7 +49,8 @@ class ScreenFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool tv = tvSpaced(context);
+    // An Android TV's margins are the screen's padding (TvMargins).
+    final bool tv = !onTv && tvSpaced(context);
     final double inset = tvSpacing(TvLayout.desktopMargin);
     return ColoredBox(
       color: Theme.of(context).scaffoldBackgroundColor,
@@ -303,12 +312,28 @@ class TitleDiscs extends StatelessWidget {
 /// One game: each team on its own line at full name, LIVE and viewers on the
 /// right, sport and start time underneath.
 class MatchRow extends StatelessWidget {
-  const MatchRow({super.key, required this.match, required this.onTap, this.categoryLabel, this.selected = false});
+  const MatchRow({
+    super.key,
+    required this.match,
+    required this.onTap,
+    this.categoryLabel,
+    this.selected = false,
+    this.autofocus = false,
+    this.focusNode,
+    this.onFocused,
+    this.onRight,
+  });
   final ApiMatch match;
   final VoidCallback onTap;
 
   /// The match showing alongside the list, in the side-by-side layout.
   final bool selected;
+
+  /// The remote's focus, on a TV (see FocusInk).
+  final bool autofocus;
+  final FocusNode? focusNode;
+  final VoidCallback? onFocused;
+  final VoidCallback? onRight;
 
   /// Sport name for the meta line; null leaves it out (e.g. inside a sport's own list).
   final String? categoryLabel;
@@ -342,8 +367,13 @@ class MatchRow extends StatelessWidget {
 
     return Material(
       color: selected ? cs.surfaceContainerHighest : Colors.transparent,
-      child: InkWell(
+      child: FocusInk(
         onTap: onTap,
+        radius: 18,
+        autofocus: autofocus,
+        focusNode: focusNode,
+        onFocused: onFocused,
+        onRight: onRight,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
           // Stretched to a taller neighbour's height (Home's Most watched row),

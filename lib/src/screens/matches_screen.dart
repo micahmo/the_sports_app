@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sports/src/screens/sports_screen.dart';
 import '../api/models.dart';
 import '../api/backend.dart';
 import '../theme.dart';
+import '../tv.dart';
+import '../widgets/focus_ink.dart';
 import '../widgets/match_widgets.dart';
 import '../widgets/keep_fresh.dart';
 import 'streams_screen.dart';
@@ -25,7 +29,7 @@ class MatchesScreen extends StatefulWidget {
 }
 
 // Width of the list when it sits beside the chosen match's streams.
-const double _kListWidth = 460;
+final double _kListWidth = onTv ? 420 : 460;
 
 class _MatchesScreenState extends State<MatchesScreen> with KeepFresh {
   final Backend _api = Backend.current;
@@ -35,6 +39,49 @@ class _MatchesScreenState extends State<MatchesScreen> with KeepFresh {
   late String? _selectedId = widget.initialMatch?.id;
   List<ApiMatch> _shown = <ApiMatch>[];
   late Future<List<ApiMatch>> _future;
+
+  // TV: the remote on the list shows each game's streams once it rests there;
+  // OK or Right goes over to them (_enter: the game whose streams should take
+  // the focus, once loaded), Left or Back returns to the game.
+  static const Duration _restBeforeStreams = Duration(milliseconds: 300);
+  final Map<String, FocusNode> _rowNodes = <String, FocusNode>{};
+  final ValueNotifier<String?> _enter = ValueNotifier<String?>(null);
+  Timer? _restTimer;
+  bool _inStreams = false;
+
+  FocusNode _rowNode(String id) => _rowNodes.putIfAbsent(id, FocusNode.new);
+
+  void _onRowFocused(ApiMatch m) {
+    _enter.value = null;
+    _restTimer?.cancel();
+    if (m.id == _selectedMatch()?.id) return;
+    _restTimer = Timer(_restBeforeStreams, () {
+      if (mounted) setState(() => _selectedId = m.id);
+    });
+  }
+
+  void _enterStreams(ApiMatch m) {
+    _restTimer?.cancel();
+    setState(() => _selectedId = m.id);
+    _enter.value = m.id;
+  }
+
+  // The search button keeps the remote's focus when the box opens, so hand it
+  // over; Done on the keyboard goes on to the games found.
+  final FocusNode _searchFocus = FocusNode();
+
+  void _focusSearch() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted && _showSearch) _searchFocus.requestFocus();
+  });
+
+  void _searchDone(String _) {
+    if (_shown.isNotEmpty) _rowNode(_shown.first.id).requestFocus();
+  }
+
+  void _leaveStreams() {
+    final ApiMatch? m = _selectedMatch();
+    if (m != null) _rowNode(m.id).requestFocus();
+  }
 
   // Filters
   bool _popularOnly = false; // only used in bySport mode
@@ -61,6 +108,12 @@ class _MatchesScreenState extends State<MatchesScreen> with KeepFresh {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _searchFocus.dispose();
+    _restTimer?.cancel();
+    _enter.dispose();
+    for (final FocusNode n in _rowNodes.values) {
+      n.dispose();
+    }
     super.dispose();
   }
 
@@ -326,9 +379,10 @@ class _MatchesScreenState extends State<MatchesScreen> with KeepFresh {
 
     final bool showAnyToggles = _showPopularToggle || _showTodayToggle;
 
-    return ScreenFrame(
+    final Widget screen = ScreenFrame(
       child: Scaffold(
         appBar: AppBar(
+          automaticallyImplyLeading: !onTv,
           title: FutureBuilder<List<ApiMatch>>(
             future: _future,
             builder: (BuildContext _, AsyncSnapshot<List<ApiMatch>> s) {
@@ -336,14 +390,17 @@ class _MatchesScreenState extends State<MatchesScreen> with KeepFresh {
             },
           ),
           actions: <Widget>[
-            IconButton(
-              tooltip: _showSearch ? 'Close search' : 'Search',
-              icon: Icon(_showSearch ? Icons.search_off : Icons.search),
-              onPressed: () => setState(() {
-                _showSearch = !_showSearch;
-                // A hidden search that still filters the list would be confusing.
-                if (!_showSearch) _searchCtrl.clear();
-              }),
+            TvLeftmost(
+              child: IconButton(
+                tooltip: _showSearch ? 'Close search' : 'Search',
+                icon: Icon(_showSearch ? Icons.search_off : Icons.search),
+                onPressed: () => setState(() {
+                  _showSearch = !_showSearch;
+                  // A hidden search that still filters the list would be confusing.
+                  if (!_showSearch) _searchCtrl.clear();
+                  if (onTv && _showSearch) _focusSearch();
+                }),
+              ),
             ),
             if (showAnyToggles)
               IconButton(
@@ -362,7 +419,7 @@ class _MatchesScreenState extends State<MatchesScreen> with KeepFresh {
           bottom: false,
           child: LayoutBuilder(
             builder: (BuildContext _, BoxConstraints box) {
-              final bool wide = box.maxWidth >= kWideLayout;
+              final bool wide = isWide(box.maxWidth);
               return FutureBuilder<List<ApiMatch>>(
                 future: _future,
                 builder: (BuildContext ctx, AsyncSnapshot<List<ApiMatch>> snap) {
@@ -380,7 +437,12 @@ class _MatchesScreenState extends State<MatchesScreen> with KeepFresh {
                             // The frame keeps stream rows from stretching across a
                             // big monitor. Keyed by match so switching matches
                             // starts a fresh load.
-                            : StreamsScreen(key: ValueKey<String>(selected.id), matchItem: selected, embedded: true),
+                            : Focus(
+                                canRequestFocus: false,
+                                skipTraversal: true,
+                                onFocusChange: (bool on) => setState(() => _inStreams = on),
+                                child: StreamsScreen(key: ValueKey<String>(selected.id), matchItem: selected, embedded: true, enter: _enter, onLeft: _leaveStreams),
+                              ),
                       ),
                     ],
                   );
@@ -390,6 +452,14 @@ class _MatchesScreenState extends State<MatchesScreen> with KeepFresh {
           ),
         ),
       ),
+    );
+    if (!onTv) return screen;
+    return PopScope(
+      canPop: !_inStreams,
+      onPopInvokedWithResult: (bool didPop, Object? _) {
+        if (!didPop) _leaveStreams();
+      },
+      child: screen,
     );
   }
 
@@ -418,6 +488,8 @@ class _MatchesScreenState extends State<MatchesScreen> with KeepFresh {
     // Header widget used in loading/error/empty/success to keep UX consistent
     final Widget header = _FiltersHeader(
       controller: _searchCtrl,
+      searchFocus: _searchFocus,
+      onSearchDone: onTv ? _searchDone : null,
       showSearch: _showSearch,
       showToggles: _showToggles,
       // Today
@@ -515,7 +587,13 @@ class _MatchesScreenState extends State<MatchesScreen> with KeepFresh {
               // A sport's own list doesn't need the sport on every row.
               categoryLabel: widget.mode == Mode.bySport ? null : (sportsNames[m.category] ?? m.category),
               selected: m.id == selectedId,
-              onTap: wide
+              autofocus: selectedId == null ? i == 1 : m.id == selectedId,
+              focusNode: onTv ? _rowNode(m.id) : null,
+              onFocused: () => _onRowFocused(m),
+              onRight: () => _enterStreams(m),
+              onTap: onTv
+                  ? () => _enterStreams(m)
+                  : wide
                   ? () => setState(() => _selectedId = m.id)
                   : () => Navigator.push(context, MaterialPageRoute<Widget>(builder: (_) => StreamsScreen(matchItem: m))),
             ),
@@ -544,8 +622,10 @@ class _SportChip extends StatelessWidget {
         color: selected ? cs.onSurface : cs.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(10),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
+        child: FocusInk(
           onTap: onTap,
+          radius: 10,
+          fill: false,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
             child: Row(
@@ -566,6 +646,8 @@ class _SportChip extends StatelessWidget {
 class _FiltersHeader extends StatelessWidget {
   const _FiltersHeader({
     required this.controller,
+    required this.searchFocus,
+    this.onSearchDone,
     required this.showSearch,
     required this.showToggles,
     // Today
@@ -581,6 +663,8 @@ class _FiltersHeader extends StatelessWidget {
   });
 
   final TextEditingController controller;
+  final FocusNode searchFocus;
+  final ValueChanged<String>? onSearchDone;
 
   final bool showSearch;
   final bool showToggles;
@@ -601,9 +685,9 @@ class _FiltersHeader extends StatelessWidget {
 
     final List<Widget> toggleRows = <Widget>[
       if (showTodayToggle)
-        InkWell(
+        FocusInk(
           onTap: () => onTodayChanged(!todayOnly),
-          borderRadius: BorderRadius.circular(8),
+          radius: 8,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Row(
@@ -612,15 +696,18 @@ class _FiltersHeader extends StatelessWidget {
                 const SizedBox(width: 8),
                 const Text('Today only'),
                 const Spacer(),
-                Switch(value: todayOnly, onChanged: onTodayChanged),
+                ExcludeFocus(
+                  excluding: onTv,
+                  child: Switch(value: todayOnly, onChanged: onTodayChanged),
+                ),
               ],
             ),
           ),
         ),
       if (showPopularToggle)
-        InkWell(
+        FocusInk(
           onTap: () => onPopularChanged(!popularOnly),
-          borderRadius: BorderRadius.circular(8),
+          radius: 8,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Row(
@@ -629,7 +716,10 @@ class _FiltersHeader extends StatelessWidget {
                 const SizedBox(width: 8),
                 const Text('Popular only'),
                 const Spacer(),
-                Switch(value: popularOnly, onChanged: onPopularChanged),
+                ExcludeFocus(
+                  excluding: onTv,
+                  child: Switch(value: popularOnly, onChanged: onPopularChanged),
+                ),
               ],
             ),
           ),
@@ -653,26 +743,30 @@ class _FiltersHeader extends StatelessWidget {
                 children: <Widget>[
                   // Search — opened from the AppBar, so it doesn't cost a row by default
                   if (showSearch)
-                    TextField(
-                      controller: controller,
-                      autofocus: true,
-                      textInputAction: TextInputAction.search,
-                      decoration: InputDecoration(
-                        filled: true,
-                        fillColor: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
-                        prefixIcon: const Icon(Icons.search),
-                        hintText: 'Filter by team, title, or category',
-                        suffixIcon: controller.text.isEmpty
-                            ? null
-                            : IconButton(
-                                icon: const Icon(Icons.clear),
-                                onPressed: () {
-                                  controller.clear();
-                                  // listener on controller will trigger setState in parent
-                                },
-                              ),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                        contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 12),
+                    TvTextField(
+                      child: TextField(
+                        controller: controller,
+                        focusNode: searchFocus,
+                        onSubmitted: onSearchDone,
+                        autofocus: true,
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          filled: true,
+                          fillColor: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                          prefixIcon: const Icon(Icons.search),
+                          hintText: 'Filter by team, title, or category',
+                          suffixIcon: controller.text.isEmpty
+                              ? null
+                              : IconButton(
+                                  icon: const Icon(Icons.clear),
+                                  onPressed: () {
+                                    controller.clear();
+                                    // listener on controller will trigger setState in parent
+                                  },
+                                ),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                          contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 12),
+                        ),
                       ),
                     ),
                   // Toggles — collapsible via AppBar "Filters" button
@@ -686,12 +780,16 @@ class _FiltersHeader extends StatelessWidget {
                           child: Align(alignment: Alignment.topCenter, heightFactor: factor, child: child),
                         );
                       },
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Column(
-                          children: [
-                            for (final w in toggleRows) ...[w, const SizedBox(height: 8)],
-                          ],
+                      // Folded away, the remote skips them.
+                      child: ExcludeFocus(
+                        excluding: onTv && !showToggles,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Column(
+                            children: [
+                              for (final w in toggleRows) ...[w, const SizedBox(height: 8)],
+                            ],
+                          ),
                         ),
                       ),
                     ),

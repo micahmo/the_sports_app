@@ -5,6 +5,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_win_floating/webview_win_floating.dart';
 
+import '../tv.dart';
+
 /// The one web view the stream player needs, on whichever platform we are,
 /// through `webview_flutter`: Android's own, and on Windows WebView2 through
 /// `webview_win_floating`.
@@ -99,7 +101,15 @@ class _FlutterPlayerWebView implements PlayerWebView {
   }
 
   @override
-  Widget build(BuildContext context) => WebViewWidget(controller: _controller);
+  Widget build(BuildContext context) {
+    if (!onTv) return WebViewWidget(controller: _controller);
+    // On a TV, Android draws the web view itself. Copied into Flutter's own
+    // drawing, as by default, a 60 fps game reached the screen at about 38 on
+    // a Chromecast.
+    return WebViewWidget.fromPlatformCreationParams(
+      params: AndroidWebViewWidgetCreationParams(controller: _controller.platform, displayWithHybridComposition: true),
+    );
+  }
 
   @override
   Future<void> runJavaScript(String js) => _controller.runJavaScript(js);

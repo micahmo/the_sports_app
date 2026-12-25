@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../tv.dart';
 import 'match_widgets.dart' show isDesktop;
 
 /// Tells KeepFresh screens when they're showing again (the MaterialApp's
@@ -15,8 +16,9 @@ final RouteObserver<ModalRoute<void>> keepFreshRoutes = RouteObserver<ModalRoute
 /// - when the app comes back to the foreground (onShow: back from another app,
 ///   the screen turning on, a restored window; not onResume, which also fires
 ///   when the notification shade is pulled down),
-/// - on desktop, when the window gets focus again, and every minute while the
-///   mouse and keyboard are idle, since a window left open never "comes back",
+/// - on desktop, when the window gets focus again, and there and on a TV every
+///   minute while the mouse, keyboard or remote is idle, since a screen left
+///   open never "comes back",
 /// - when the user comes back to it (Back from the screen above), every time:
 ///   a game's sources come and go, and the site's lists change by the minute
 ///   (until 1.0.111, only if its data was 30 s old).
@@ -44,7 +46,7 @@ mixin KeepFresh<T extends StatefulWidget> on State<T> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onShow: _refreshIfShowing, onResume: isDesktop ? _refreshIfShowing : null);
-    if (isDesktop) {
+    if (isDesktop || onTv) {
       _UserActivity.ensureListening();
       _timer = Timer.periodic(_interval, (_) => _tick());
     }

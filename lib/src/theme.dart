@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'generated/app_data.dart';
+import 'tv.dart';
 
 /// Current theme preference. The app listens to this so Settings can change the
 /// theme without restarting.
@@ -89,7 +90,8 @@ Color failedColor(BuildContext c) => adaptiveColor(c, light: AppPalette.failedLi
 
 // Phones tint the app bar while the list scrolls under it. Desktop doesn't:
 // there the bar sits inside the inset frame, and tinted it's a floating box.
-final bool _phone = Platform.isAndroid || Platform.isIOS;
+// Nor on a TV: there it's a band across the screen's margins.
+final bool _phone = (Platform.isAndroid || Platform.isIOS) && !onTv;
 
 ThemeData buildLightTheme() {
   final ColorScheme scheme = ColorScheme.fromSeed(seedColor: Colors.indigo);
@@ -99,6 +101,12 @@ ThemeData buildLightTheme() {
     appBarTheme: _phone ? null : AppBarTheme(backgroundColor: scheme.surface, scrolledUnderElevation: 0),
   );
 }
+
+/// On a TV, buttons show the remote's focus as the cards do (see FocusInk).
+final ButtonStyle _tvButton = ButtonStyle(
+  side: WidgetStateProperty.resolveWith((Set<WidgetState> s) => s.contains(WidgetState.focused) ? const BorderSide(color: AppPalette.primary, width: 2.5) : null),
+  backgroundColor: WidgetStateProperty.resolveWith((Set<WidgetState> s) => s.contains(WidgetState.focused) ? AppPalette.cardHighest : null),
+);
 
 ThemeData buildDarkTheme() {
   const ColorScheme scheme = ColorScheme.dark(
@@ -130,11 +138,8 @@ ThemeData buildDarkTheme() {
     // the default is too dim against this background.
     hintColor: _darkOnSurfaceVariant,
     dividerColor: scheme.outlineVariant,
-    appBarTheme: AppBarTheme(
-      backgroundColor: scheme.surface,
-      foregroundColor: scheme.onSurface,
-      elevation: 0,
-      scrolledUnderElevation: _phone ? null : 0,
-    ),
+    iconButtonTheme: onTv ? IconButtonThemeData(style: _tvButton) : null,
+    textButtonTheme: onTv ? TextButtonThemeData(style: _tvButton) : null,
+    appBarTheme: AppBarTheme(backgroundColor: scheme.surface, foregroundColor: scheme.onSurface, elevation: 0, scrolledUnderElevation: _phone ? null : 0),
   );
 }

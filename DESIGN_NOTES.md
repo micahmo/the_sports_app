@@ -385,6 +385,7 @@ the others or is added here as a deliberate gap.
 | A source's server dropping the stream mid-game | fresh link in the background when its playlist fails twice, stops moving, or doesn't answer at all (see "Fresh links without stopping"); reload after 20 s only if that doesn't help | same | fresh link in the background, usually unnoticed; see "Servers that drop a stream" |
 | First link doesn't answer | "unavailable" | "unavailable" | two more fresh sessions first |
 | Picture-in-picture, now-playing notification | yes (no picture-in-picture on a car's screen) | no | no |
+| On an Android TV | yes, the whole app with a remote (see Android TV) | n/a | n/a |
 | On a car's screen (Android Auto) | yes, the whole app, moving between the phone and the car as it plays (see Android Auto) | n/a | n/a |
 | Fullscreen, keyboard shortcuts, remembered window | no | yes | no |
 | Light and dark themes | yes; always dark on a car's screen | yes | dark only |
@@ -490,6 +491,34 @@ API 34).
   on your Android Auto at this time"; OK, and open it again.
 - Install the development flavor on the phone (`com.micahmo.sports.dev`):
   debug builds can't replace the released app.
+
+## Android TV
+
+The phone's APK runs on Android TV and Google TV too, as a TV app rather than
+a phone app with a remote. `MainActivity` says whether it's a TV
+(`FEATURE_LEANBACK`, or the television UI mode) and `loadTv` keeps that as
+`onTv` (`lib/src/tv.dart`), once, at startup. No stream server: the web view
+plays the streams, as on the phone.
+
+- **Manifest:** `LEANBACK_LAUNCHER` and `tv_banner` put it on the TV's home
+  screen; `touchscreen` and `leanback` are declared not required, so one APK
+  installs on both.
+- **Layout:** a TV is 960 wide, which gives text the Roku's sizes, so nothing
+  is scaled. It always lays out side by side (`isWide`), with the Roku's
+  margins given as the screen's padding (`TvMargins`): what keeps clear of a
+  phone's cutout keeps clear of a TV's edges. Always dark.
+- **Focus:** `FocusInk` is an InkWell that draws the Roku's ring and fill when
+  the remote is on it, and scrolls itself toward the middle. Resting on a game
+  shows its streams; OK or Right goes to them, Left or Back returns.
+- **Player:** nothing in it takes focus. `_onRemote` handles the keys, with
+  the Roku's rules (PlayerScreen.brs, `onKeyEvent`). No menu, notification or
+  picture-in-picture.
+- **The video is drawn by Android itself** (`displayWithHybridComposition`).
+  Copied into Flutter's drawing, the default, a 720p60 game reached the screen
+  at 38 fps on a Chromecast with Google TV; drawn by Android it goes to the
+  video hardware, at 60. The app's overlays still draw over it. `screencap`
+  shows that layer black: judge the picture on the TV, and smoothness with
+  `dumpsys SurfaceFlinger --timestats`.
 
 ## Windows
 
@@ -671,9 +700,11 @@ the master and each feed's playlist once (`readFeeds()`):
 - **Offered instead (1.0.118).** Under the same rule the old auto-up used
   (segments in at 150% of what the better feed needs for `upHoldMs` straight,
   doubled after an up that didn't hold) the page tells the app `canup:1080p`,
-  and `canup:` when it no longer holds. The first time for a stream, "1080p
-  available" comes up by itself where the notes go, for `upOfferMs` (8 s),
-  and fades; after that a "⬆ 1080p" button sits left of the Streams pill
+  and `canup:` when it no longer holds. "1080p available" comes up by
+  itself where the notes go and stays (until 2026-12-16 only for 8 s, easy
+  to miss, and finding it meant bringing up the title bar to look) until the
+  user brings up the title bar and leaves it; from then on, for that stream
+  until the next step down, a "⬆ 1080p" button sits left of the Streams pill
   (centred without one) whenever the title bar is up and the offer holds. A
   tap switches up (the brief "Switching to 1080p…" spinner). The pop-up goes
   at once when the title bar comes, so the two never overlap. Left of the
@@ -1502,8 +1533,10 @@ the stream picked, the TV looks for it in the background every
 `tvBackCheckMs` (60 s): `MintTask` with `probe` opens a browser session on its
 page, as when finding a new link, and closes it once a working playlist turns
 up. After `tvBackChecks` (2) in a row it's offered: "NFL RedZone (HD) is back
-· OK to switch", alone for `upOfferMs` the first time, then each time the
-title bar comes up, where the pill goes. OK while it shows switches back, as
+· OK to switch", alone where the pill goes, and it stays up (other notes
+come and go over it) until the user brings up the title bar (any button but
+OK) and leaves it; from then on it comes and goes with the bar, until the
+next fallback. OK while it shows switches back, as
 picking it from the row would; the stream's "Failed … ago" is cleared.
 It's still looked for while offered, and one failed look takes the offer
 back (its note too, if up) until it works twice in a row again.
@@ -1981,6 +2014,32 @@ without playing until the 20 s stall reconnects, then the 12 s hold back:
      taken back crawled 14 s in with ~20 s in hand and fell back at once). The HD offer back took two back checks a minute apart, and the
      first one's segment was itself slower than it plays (16:12:45), so it
      hadn't come by 16:14.
+  15. Holes and backward clocks evened out before the player sees them
+     (2026-12-13 to 12-24). A hole froze the picture for its length and half
+     a second more, the spinner late on and late off. `closeHole` sends every
+     segment after it with its clock moved back by the hole (`shiftClock`,
+     `shiftFor`), so the missing seconds are skipped with no freeze. A clock
+     that goes back (0.5-20 s) is moved on the same way: left, the player
+     races through the video covered twice with its position standing still,
+     a speedup under the freeze spinner (12-24 22:47; staged with made-up
+     segments only, not yet seen corrected on a real stream). Only when no
+     later segment has gone to the player: moved after that, it sped through
+     them (12-17 20:30:50). Else a hole is counted as in 13. A segment's end
+     is read from its last frame (`segEnd`), as the list's length can be off.
+     The segment beside it is found past any repeats (`stampBeside`), and
+     across a new link.
+  16. The places of segments in the list were all forgotten every 400, so
+     ones still listed got new, later ones and looked like a 3 s hole that
+     wasn't there; closing it made the video overlap and speed up (12-24
+     22:42:05, after ~20 min). `forgetOldPlaces` drops only the old ones.
+  17. The spinner stuck over a moving picture for a minute (12-23 21:08): a
+     hold took over from a pause before running dry without ending it, and
+     the count, at -4 s after a jump nothing measured, never reached the
+     cushion. The hold ends the pause, and a count below nothing while
+     playing starts again from the cushion.
+  When the source's list skips segments, a temporary, log-only check
+  (`startPeek`, "[peek]") sees whether another of its servers still lists
+  them, to judge filling such gaps from there. Once, 12-24: it had neither.
 - **A failed start leaves nothing running** (2026-11-11). ppv's segments
   were all refused by their CDN ("unauthorized resource", every game). Two
   things were left over from the start that failed: its "0%" stayed up between

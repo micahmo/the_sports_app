@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api/models.dart';
 import '../generated/app_data.dart' show AppPalette, PlayerIcons, PlayerText, PlayerTuning;
 import '../theme.dart';
+import '../tv.dart';
 import '../widgets/match_widgets.dart';
 import 'recents.dart';
 import 'stream_quality.dart';
@@ -11,7 +12,8 @@ import 'stream_quality.dart';
 // on the right, opened from the Streams pill (see DESIGN_NOTES, "Streams row").
 // Always drawn over video, so always in the dark theme's colours.
 
-const double _cardWidth = 150;
+// A TV's row fits all six cards, clear of the screen's edges.
+final double _cardWidth = onTv ? 134 : 150;
 const double _cardHeight = 96;
 
 /// The small pill that opens the row: tapped or clicked (never just hovered,
@@ -56,7 +58,17 @@ class PlayerPill extends StatelessWidget {
 }
 
 class StreamsRow extends StatelessWidget {
-  const StreamsRow({super.key, required this.thisGame, required this.recent, required this.qualities, required this.failures, required this.onStream, required this.onRecent, required this.onActivity});
+  const StreamsRow({
+    super.key,
+    required this.thisGame,
+    required this.recent,
+    required this.qualities,
+    required this.failures,
+    required this.onStream,
+    required this.onRecent,
+    required this.onActivity,
+    this.focused,
+  });
 
   /// This game's other streams, in the order to show them.
   final List<StreamInfo> thisGame;
@@ -73,19 +85,23 @@ class StreamsRow extends StatelessWidget {
   final void Function(StreamInfo) onStream;
   final void Function(RecentGame) onRecent;
 
+  /// On a TV, the card the remote is on, counted across both sections.
+  final int? focused;
+
   /// The mouse or a finger is on the row: keep it up.
   final VoidCallback onActivity;
 
   @override
   Widget build(BuildContext context) {
     final List<Widget> sections = <Widget>[
-      if (thisGame.isNotEmpty) _Section(label: PlayerText.thisGame, cards: <Widget>[for (final StreamInfo s in thisGame) _streamCard(context, s)]),
+      if (thisGame.isNotEmpty) _Section(label: PlayerText.thisGame, cards: <Widget>[for (int i = 0; i < thisGame.length; i++) _streamCard(context, thisGame[i], focused == i)]),
       if (thisGame.isNotEmpty && recent.isNotEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 20, 12, 0),
           child: Container(width: 1, height: _cardHeight, color: Colors.white24),
         ),
-      if (recent.isNotEmpty) _Section(label: PlayerText.recent, cards: <Widget>[for (final RecentGame r in recent) _recentCard(context, r)]),
+      if (recent.isNotEmpty)
+        _Section(label: PlayerText.recent, cards: <Widget>[for (int i = 0; i < recent.length; i++) _recentCard(context, recent[i], focused == thisGame.length + i)]),
     ];
     return Theme(
       data: buildDarkTheme(),
@@ -109,10 +125,11 @@ class StreamsRow extends StatelessWidget {
     );
   }
 
-  Widget _streamCard(BuildContext context, StreamInfo s) {
+  Widget _streamCard(BuildContext context, StreamInfo s, bool focused) {
     final StreamQuality? q = qualities[s.embedUrl];
     final Color tagColor = s.hd ? hdColor(context) : sdColor(context);
     return _Card(
+      focused: focused,
       onTap: () => onStream(s),
       top: Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
@@ -129,10 +146,11 @@ class StreamsRow extends StatelessWidget {
     );
   }
 
-  Widget _recentCard(BuildContext context, RecentGame r) {
+  Widget _recentCard(BuildContext context, RecentGame r, bool focused) {
     final StreamQuality? q = qualities[r.stream.embedUrl];
     final List<TeamInfo>? teams = orderedTeams(r.match);
     return _Card(
+      focused: focused,
       onTap: () => onRecent(r),
       top: teams == null
           ? PosterDisc(match: r.match, size: 24)
@@ -174,13 +192,14 @@ class _Section extends StatelessWidget {
 /// Every card the same size, with the same slots at the same heights: the
 /// top row (HD/SD, or badges), the name (up to two lines), the details.
 class _Card extends StatefulWidget {
-  const _Card({required this.onTap, required this.top, required this.title, required this.detail, this.warning, this.detailLines = 1});
+  const _Card({required this.onTap, required this.top, required this.title, required this.detail, this.warning, this.detailLines = 1, this.focused = false});
   final VoidCallback onTap;
   final Widget top;
   final String title;
   final String detail;
   final String? warning;
   final int detailLines;
+  final bool focused;
 
   @override
   State<_Card> createState() => _CardState();
@@ -190,15 +209,21 @@ class _CardState extends State<_Card> {
   bool _hover = false;
 
   @override
+  void didUpdateWidget(_Card old) {
+    super.didUpdateWidget(old);
+    if (widget.focused && !old.focused) Scrollable.ensureVisible(context, alignment: 0.5, duration: const Duration(milliseconds: 150));
+  }
+
+  @override
   Widget build(BuildContext context) {
     return SizedBox(
       width: _cardWidth,
       height: _cardHeight,
       child: Material(
-        color: AppPalette.card.withValues(alpha: 0.94),
+        color: (widget.focused ? AppPalette.cardHighest : AppPalette.card).withValues(alpha: 0.94),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
-          side: BorderSide(color: _hover ? Colors.white : Colors.transparent, width: 1.5),
+          side: widget.focused ? const BorderSide(color: AppPalette.primary, width: 2.5) : BorderSide(color: _hover ? Colors.white : Colors.transparent, width: 1.5),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(

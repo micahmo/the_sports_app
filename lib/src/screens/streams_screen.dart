@@ -21,6 +21,8 @@ import '../player/recents.dart';
 import '../player/stream_quality.dart';
 import '../player/streams_row.dart';
 import '../theme.dart';
+import '../tv.dart';
+import '../widgets/focus_ink.dart';
 import '../widgets/match_widgets.dart';
 import '../widgets/keep_fresh.dart';
 import 'sports_screen.dart' show sportsNames;
@@ -28,11 +30,17 @@ import 'sports_screen.dart' show sportsNames;
 const MethodChannel _nowPlaying = MethodChannel('nowplaying');
 
 class StreamsScreen extends StatefulWidget {
-  const StreamsScreen({super.key, required this.matchItem, this.embedded = false});
+  const StreamsScreen({super.key, required this.matchItem, this.embedded = false, this.enter, this.onLeft});
   final ApiMatch matchItem;
 
   /// Just the content, no app bar: shown beside the match list on wide windows.
   final bool embedded;
+
+  /// TV: set to this game's id when its streams should take the remote's focus.
+  final ValueNotifier<String?>? enter;
+
+  /// TV: Left from the streams.
+  final VoidCallback? onLeft;
 
   @override
   State<StreamsScreen> createState() => _StreamsScreenState();
@@ -48,6 +56,21 @@ class _StreamsScreenState extends State<StreamsScreen> with KeepFresh {
   // The stream this game was last played on (see _loadLastPlayed).
   String? _lastPlayedUrl;
 
+  // TV: the streams' focus, by embed URL, and the one to start on: the last
+  // played, else the first.
+  final Map<String, FocusNode> _nodes = <String, FocusNode>{};
+  String? _entryUrl;
+
+  // The remote is waiting to come over (StreamsScreen.enter): take the focus if
+  // the streams are up. Called again once they are.
+  void _takeFocus() {
+    if (!mounted || widget.enter == null || widget.enter!.value != widget.matchItem.id) return;
+    final FocusNode? n = _nodes[_entryUrl];
+    if (n?.context == null) return;
+    widget.enter!.value = null;
+    n!.requestFocus();
+  }
+
   // What streams measured when they were played (see StreamQuality), and
   // which recently failed (see StreamFailures).
   Map<String, StreamQuality> _qualities = <String, StreamQuality>{};
@@ -56,6 +79,7 @@ class _StreamsScreenState extends State<StreamsScreen> with KeepFresh {
   @override
   void initState() {
     super.initState();
+    widget.enter?.addListener(_takeFocus);
     _future = _loadAllStreams();
     _loadQualities();
     _loadLastPlayed();
@@ -66,6 +90,8 @@ class _StreamsScreenState extends State<StreamsScreen> with KeepFresh {
       if (url.isNotEmpty && mounted) precacheImage(CachedNetworkImageProvider(url), context).catchError((Object _) {});
     });
 
+    // A TV has no notifications to show it in.
+    if (onTv) return;
     // Ask, then show once granted
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await _ensureNotifPermission();
@@ -179,6 +205,11 @@ class _StreamsScreenState extends State<StreamsScreen> with KeepFresh {
           return ListView(children: <Widget>[header, const SizedBox(height: 80), const Center(child: Text('No streams available.'))]);
         }
 
+        if (onTv) {
+          final List<String> urls = <String>[for (final _SourceGroup g in groups) ...g.streams.map((StreamInfo s) => s.embedUrl)];
+          _entryUrl = urls.contains(_lastPlayedUrl) ? _lastPlayedUrl : urls.first;
+          WidgetsBinding.instance.addPostFrameCallback((_) => _takeFocus());
+        }
         return ListView(
           padding: EdgeInsets.only(bottom: 24 + MediaQuery.paddingOf(context).bottom),
           children: <Widget>[
@@ -195,6 +226,8 @@ class _StreamsScreenState extends State<StreamsScreen> with KeepFresh {
                     quality: _qualities[g.streams[i].embedUrl],
                     failedAt: _failures[g.streams[i].embedUrl],
                     onTap: () => _play(g.streams[i], groups),
+                    focusNode: onTv ? _nodes.putIfAbsent(g.streams[i].embedUrl, FocusNode.new) : null,
+                    onLeft: widget.onLeft,
                   ),
                 ),
             ],
@@ -215,6 +248,10 @@ class _StreamsScreenState extends State<StreamsScreen> with KeepFresh {
 
   @override
   void dispose() {
+    widget.enter?.removeListener(_takeFocus);
+    for (final FocusNode n in _nodes.values) {
+      n.dispose();
+    }
     _hideNowPlaying();
     super.dispose();
   }
@@ -335,10 +372,14 @@ class _SourceHeading extends StatelessWidget {
 }
 
 class _StreamRow extends StatelessWidget {
-  const _StreamRow({required this.stream, required this.lastPlayed, required this.quality, required this.failedAt, required this.onTap});
+  const _StreamRow({required this.stream, required this.lastPlayed, required this.quality, required this.failedAt, required this.onTap, this.focusNode, this.onLeft});
   final StreamInfo stream;
   final bool lastPlayed;
   final VoidCallback onTap;
+
+  /// TV (see FocusInk).
+  final FocusNode? focusNode;
+  final VoidCallback? onLeft;
 
   /// What it measured when played, on a quiet second line; null if never played.
   final StreamQuality? quality;
@@ -355,8 +396,11 @@ class _StreamRow extends StatelessWidget {
     final Color? accent = lastPlayed ? cs.primary : null;
     return Semantics(
       selected: lastPlayed,
-      child: InkWell(
+      child: FocusInk(
         onTap: onTap,
+        radius: 18,
+        focusNode: focusNode,
+        onLeft: onLeft,
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Row(
@@ -2330,16 +2374,20 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
   // 540p…"), or why it's slow to start. Cleared when it plays.
   String? _waitText;
   // The source's better feed, on offer (e.g. "1080p"; see adapt() in the
-  // page): a button by the Streams pill while the title bar is up, and the
-  // first time for a stream (_upOfferedFor) by itself for a while (_upNote).
+  // page): a button by the Streams pill while the title bar is up, and by
+  // itself over the video (_upNote) until the user brings up the title bar
+  // and leaves it; from then on, for that stream (_upLeftFor), only with the
+  // title bar.
   String? _upTo;
   bool _upNote = false;
-  String? _upOfferedFor;
-  Timer? _upTimer;
+  String? _upLeftFor;
   // Which of the source's feeds the page plays from (0: the best). A step
   // down on a weak connection is kept when the page loads again (a
   // reconnect); another stream starts from the best.
   int _startFeed = 0;
+  // Switching streams, until the new one's page starts: the old page still
+  // reports its quality meanwhile, which went down as the new stream's.
+  bool _leavingPage = false;
   // Stepped down from this stream to the game's SD one, the page having no
   // lower feed of its own (see down() in the page), with what it needed
   // ({bw, h}) for offering it back. Another stream, picked or fallen back
@@ -2479,6 +2527,7 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
       isAllowed: _isAllowedDestination,
       onMessage: _onPlayerMessage,
       onPageStarted: () {
+        _leavingPage = false;
         // Windows: the native window hides until our script has taken the
         // page over (the app's spinner shows meanwhile), then the page draws
         // the overlays (_overlay()).
@@ -2525,6 +2574,7 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
       return;
     }
     if (message.startsWith('quality:')) {
+      if (_leavingPage) return;
       try {
         final Map<String, dynamic> j = jsonDecode(message.substring(8)) as Map<String, dynamic>;
         final StreamQuality q = StreamQuality(height: j['h'] as int, fps: j['fps'] as int, mbps: (j['mbps'] as num).toDouble(), adaptive: j['adaptive'] == true);
@@ -2558,6 +2608,8 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
       final bool down = part[1] == 'down';
       _startFeed = down ? _startFeed + 1 : (_startFeed > 0 ? _startFeed - 1 : 0);
       final String q = part.length > 2 && part[2].isNotEmpty ? part[2] : (down ? 'a lower quality' : 'a higher quality');
+      // A new step down: its offer back stays up again.
+      if (down) _upLeftFor = null;
       setState(() {
         _ready = false;
         _upTo = null;
@@ -2594,16 +2646,10 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
         _upTo = q.isEmpty ? null : q;
         if (_upTo == null) _upNote = false;
       });
-      // The first time for this stream it comes up over the video by itself
-      // for a while; after that it's with the title bar only.
-      if (_upTo != null && _upOfferedFor != _stream.embedUrl) {
-        _upOfferedFor = _stream.embedUrl;
-        setState(() => _upNote = true);
-        _upTimer?.cancel();
-        _upTimer = Timer(const Duration(milliseconds: PlayerTuning.upOfferMs), () {
-          if (mounted) setState(() => _upNote = false);
-        });
-      }
+      // Over the video by itself, and it stays: a timed one was easy to miss,
+      // and finding it meant bringing up the title bar to look (2026-12-14).
+      // Left once for this stream, it's with the title bar only.
+      if (_upTo != null && _upLeftFor != _stream.embedUrl && !_upNote) setState(() => _upNote = true);
       return;
     }
     if (message.startsWith('slowstart:')) {
@@ -2792,6 +2838,7 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
     _saveQuality();
     _upFrom = upFrom;
     _upFromFeed = upFeed;
+    _leavingPage = true;
     _healTimer?.cancel();
     _outageTimer?.cancel();
     _siteDown = false;
@@ -2926,6 +2973,62 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
   }
 
   bool get _hasRow => _rowStreams.isNotEmpty || _rowRecent.isNotEmpty;
+
+  // ---- TV: the remote, as on the Roku (PlayerScreen.brs, onKeyEvent) ----
+  // Any press brings the title bar up; Down with it up opens the streams row,
+  // where Left and Right pick a card, OK plays it, and Up or Back closes it.
+  // OK takes the better quality while it's offered, and tries again when the
+  // stream is unavailable. Nothing in the player takes the focus itself.
+  int _rowFocus = 0;
+
+  bool get _chromeUp => kDebugMode || _holdTitle || _menuOpen || _peek || (_rowOpen && !_rowFading);
+
+  KeyEventResult _onRemote(FocusNode _, KeyEvent e) {
+    final LogicalKeyboardKey k = e.logicalKey;
+    final bool ok = k == LogicalKeyboardKey.select || k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.gameButtonA;
+    final bool ours =
+        ok ||
+        k == LogicalKeyboardKey.arrowUp ||
+        k == LogicalKeyboardKey.arrowDown ||
+        k == LogicalKeyboardKey.arrowLeft ||
+        k == LogicalKeyboardKey.arrowRight ||
+        k == LogicalKeyboardKey.mediaPlayPause;
+    // Back, volume and the rest are the system's.
+    if (!ours) return KeyEventResult.ignored;
+    if (e is KeyUpEvent) return KeyEventResult.handled;
+    final bool held = e is KeyRepeatEvent;
+    if (_rowOpen) {
+      final int count = _rowStreams.length + _rowRecent.length;
+      _peekTitle();
+      if (k == LogicalKeyboardKey.arrowUp) {
+        _closeRow();
+      } else if (k == LogicalKeyboardKey.arrowLeft) {
+        setState(() => _rowFocus = (_rowFocus - 1).clamp(0, count - 1));
+      } else if (k == LogicalKeyboardKey.arrowRight) {
+        setState(() => _rowFocus = (_rowFocus + 1).clamp(0, count - 1));
+      } else if (ok && !held && _rowFocus < count) {
+        final int i = _rowFocus;
+        if (i < _rowStreams.length) {
+          _switchTo(_rowStreams[i]);
+        } else {
+          _playRecent(_rowRecent[i - _rowStreams.length]);
+        }
+      }
+      return KeyEventResult.handled;
+    }
+    if (held) return KeyEventResult.handled;
+    if (ok && _failed) {
+      _ended ? _switchTo(_stream) : _refresh();
+    } else if (ok && _upTo != null && _switchedNote == null && (_upNote || _chromeUp)) {
+      _switchUp();
+    } else if (k == LogicalKeyboardKey.arrowDown && _chromeUp && _hasRow) {
+      _rowFocus = 0;
+      _openRow();
+    } else {
+      _peekTitle();
+    }
+    return KeyEventResult.handled;
+  }
 
   Future<void> _openRow() async {
     if (_rowOpen || !_hasRow || _inPip) return;
@@ -3064,8 +3167,11 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
       _noteTimer?.cancel();
       setState(() => _switchedNote = null);
     }
-    // The button that came up by itself now goes with the title bar.
-    if (byUser && _upNote) setState(() => _upNote = false);
+    // The button that stayed up by itself now goes with the title bar.
+    if (byUser && _upNote) {
+      _upLeftFor = _stream.embedUrl;
+      setState(() => _upNote = false);
+    }
     _peekTimer?.cancel();
     // Longer with the streams row open, to read the cards; the row goes with
     // the title bar.
@@ -3392,7 +3498,6 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
     _pageTimer?.cancel();
     _peekTimer?.cancel();
     _noteTimer?.cancel();
-    _upTimer?.cancel();
     _viewersTimer?.cancel();
     _saveQuality();
     // Leaving the player gives the window back its title bar.
@@ -3651,6 +3756,9 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
     };
   }
 
+  // A remote can't press the button itself, so on a TV it says which key does.
+  String get _upLabel => <String>[PlayerText.upAvailable.replaceAll('{quality}', _upTo!), if (onTv) PlayerText.tvBackKeys].join(' · ');
+
   void _switchUp() {
     setState(() => _upNote = false);
     _web.runJavaScript('window.__appPlayer && window.__appPlayer.up && window.__appPlayer.up()').catchError((_) {});
@@ -3699,7 +3807,7 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
 
     // The title bar and the menu: up together, or hidden together. Debug builds
     // keep them up, so the quality can be read and screenshots taken any time.
-    final bool chrome = kDebugMode || _holdTitle || _menuOpen || _peek || (_rowOpen && !_rowFading);
+    final bool chrome = _chromeUp;
     final bool upPopup = _upNote && !chrome && !_rowOpen && _switchedNote == null;
     if (Platform.isWindows) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -3737,6 +3845,8 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
         },
         child: Focus(
           autofocus: true,
+          onKeyEvent: onTv ? _onRemote : null,
+          descendantsAreFocusable: !onTv,
           child: AnnotatedRegion<SystemUiOverlayStyle>(
             value: const SystemUiOverlayStyle(
               statusBarColor: Colors.transparent,
@@ -3747,9 +3857,12 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
             ),
             child: Scaffold(
               backgroundColor: Colors.black,
+              // A TV's margins are for what's over the video, not for the video.
               body: SafeArea(
                 top: false,
                 bottom: false,
+                left: !onTv,
+                right: !onTv,
                 child: Stack(
                   fit: StackFit.expand,
                   children: <Widget>[
@@ -3763,17 +3876,22 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
                             children: <Widget>[
                               const Icon(Icons.videocam_off, color: Colors.white54, size: 40),
                               const SizedBox(height: 12),
-                              if (_ended)
-                                const Text(PlayerText.gameEnded, style: TextStyle(color: Colors.white))
-                              else ...<Widget>[
+                              if (_ended) ...<Widget>[
+                                const Text(PlayerText.gameEnded, style: TextStyle(color: Colors.white)),
+                                if (onTv)
+                                  const Padding(
+                                    padding: EdgeInsets.only(top: 4),
+                                    child: Text(PlayerText.tvEndedKeys, style: TextStyle(color: Colors.white54, fontSize: 12)),
+                                  ),
+                              ] else ...<Widget>[
                                 const Text(PlayerText.unavailable, style: TextStyle(color: Colors.white)),
                                 const SizedBox(height: 4),
-                                const Text(PlayerText.unavailableHint, style: TextStyle(color: Colors.white54, fontSize: 12)),
+                                Text(onTv ? PlayerText.tvRetryKeys : PlayerText.unavailableHint, style: const TextStyle(color: Colors.white54, fontSize: 12)),
                                 const SizedBox(height: 4),
                                 Text(PlayerText.retryingEvery.replaceAll('{n}', '${PlayerTuning.outageRetrySecs}'), style: const TextStyle(color: Colors.white54, fontSize: 12)),
                               ],
                               const SizedBox(height: 16),
-                              TextButton(onPressed: _ended ? () => _switchTo(_stream) : _refresh, child: const Text(PlayerText.retry)),
+                              if (!onTv) TextButton(onPressed: _ended ? () => _switchTo(_stream) : _refresh, child: const Text(PlayerText.retry)),
                             ],
                           ),
                         ),
@@ -3875,7 +3993,7 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
                                 onHover: (_) => _peekTitle(),
                                 child: Container(
                                   color: Colors.black.withValues(alpha: PlayerTuning.overlayPercent / 100),
-                                  padding: EdgeInsets.fromLTRB(onCarScreen.value ? 4 : 16, MediaQuery.paddingOf(context).top + 10, 16, 10),
+                                  padding: EdgeInsets.fromLTRB(onTv ? 48 : (onCarScreen.value ? 4 : 16), MediaQuery.paddingOf(context).top + 10, onTv ? 48 : 16, 10),
                                   child: Row(
                                     children: <Widget>[
                                       // On a car's screen the app is fullscreen, with no
@@ -3933,7 +4051,7 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
                                 ignoring: !chrome,
                                 child: AnimatedOpacity(opacity: chrome ? 1 : 0, duration: const Duration(milliseconds: 150), child: child),
                               );
-                              final Widget? up = _upTo == null ? null : fade(PlayerPill(icon: PlayerIcons.qualityUp, label: _upTo!, onTap: _switchUp));
+                              final Widget? up = _upTo == null ? null : fade(PlayerPill(icon: PlayerIcons.qualityUp, label: onTv ? _upLabel : _upTo!, onTap: _switchUp));
                               if (!_hasRow) return Center(child: up);
                               return Row(
                                 children: <Widget>[
@@ -3950,11 +4068,11 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
                             },
                           ),
                         ),
-                      // The first time it's on offer for a stream: "1080p
-                      // available" by itself over the video for a while, where
-                      // the notes go. It goes at once when the title bar comes
-                      // (which has the button), so the two never overlap; by
-                      // itself it fades.
+                      // On offer: "1080p available" by itself over the video,
+                      // where the notes go, until the user brings up the title
+                      // bar (which has the button) and leaves it. It goes at
+                      // once when the title bar comes, so the two never
+                      // overlap.
                       if (!_inPip && _upTo != null && !chrome)
                         Positioned(
                           left: 0,
@@ -3966,7 +4084,7 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
                               opacity: upPopup ? 1 : 0,
                               duration: const Duration(milliseconds: 250),
                               child: Center(
-                                child: PlayerPill(icon: PlayerIcons.qualityUp, label: PlayerText.upAvailable.replaceAll('{quality}', _upTo!), onTap: _switchUp),
+                                child: PlayerPill(icon: PlayerIcons.qualityUp, label: _upLabel, onTap: _switchUp),
                               ),
                             ),
                           ),
@@ -3982,7 +4100,16 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
                             child: AnimatedOpacity(
                               opacity: _rowFading ? 0 : 1,
                               duration: const Duration(milliseconds: 150),
-                              child: StreamsRow(thisGame: _rowStreams, recent: _rowRecent, qualities: _qualities, failures: _failures, onStream: _switchTo, onRecent: _playRecent, onActivity: _peekTitle),
+                              child: StreamsRow(
+                                thisGame: _rowStreams,
+                                recent: _rowRecent,
+                                qualities: _qualities,
+                                failures: _failures,
+                                onStream: _switchTo,
+                                onRecent: _playRecent,
+                                onActivity: _peekTitle,
+                                focused: onTv ? _rowFocus : null,
+                              ),
                             ),
                           ),
                         ),
@@ -4024,7 +4151,8 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
               // brings both back), fullscreen included, so nothing sits on the
               // picture meanwhile. None in PiP, or while the streams row is open
               // (it would sit on the row's last card).
-              floatingActionButton: Platform.isWindows || _inPip || _rowOpen
+              // None on a TV either: the remote's buttons do it (as on the Roku).
+              floatingActionButton: Platform.isWindows || onTv || _inPip || _rowOpen
                   ? null
                   : IgnorePointer(
                       ignoring: !chrome,

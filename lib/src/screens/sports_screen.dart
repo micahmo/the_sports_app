@@ -4,7 +4,9 @@ import '../api/models.dart';
 import '../api/backend.dart';
 import '../car.dart';
 import '../theme.dart';
+import '../tv.dart';
 import '../generated/app_data.dart' show TvLayout;
+import '../widgets/focus_ink.dart';
 import '../widgets/match_widgets.dart';
 import '../widgets/keep_fresh.dart';
 import 'matches_screen.dart';
@@ -89,7 +91,7 @@ class _SportsScreenState extends State<SportsScreen> with KeepFresh {
   @override
   Widget build(BuildContext context) {
     // On wide windows the buttons line up with the content's right edge.
-    final bool wide = MediaQuery.sizeOf(context).width >= kWideLayout;
+    final bool wide = isWide(MediaQuery.sizeOf(context).width);
     return ScreenFrame(
       child: Scaffold(
         appBar: AppBar(
@@ -99,9 +101,9 @@ class _SportsScreenState extends State<SportsScreen> with KeepFresh {
           leading: onCarScreen.value ? IconButton(tooltip: 'Exit', icon: const Icon(Icons.arrow_back), onPressed: SystemNavigator.pop) : null,
           title: const ScreenTitle('Sports'),
           actions: <Widget>[
-            // Phones pull to refresh; a mouse can't, so desktop gets the button
-            // the match lists have.
-            if (isDesktop) IconButton(tooltip: 'Refresh', icon: const Icon(Icons.refresh), onPressed: _refresh),
+            // Phones pull to refresh; a mouse or a remote can't, so desktop and
+            // TV get the button the match lists have.
+            if (isDesktop || onTv) TvLeftmost(child: IconButton(tooltip: 'Refresh', icon: const Icon(Icons.refresh), onPressed: _refresh)),
             IconButton(
               icon: const Icon(Icons.settings),
               tooltip: 'Settings',
@@ -139,7 +141,7 @@ class _SportsScreenState extends State<SportsScreen> with KeepFresh {
                 builder: (BuildContext _, BoxConstraints box) {
                   // Desktop windows (the frame keeps the width in hand): use the
                   // room for more columns rather than longer rows.
-                  final bool wide = box.maxWidth >= kWideLayout;
+                  final bool wide = isWide(box.maxWidth);
                   const double side = 16;
                   final double content = box.maxWidth - 2 * side;
                   // Desktop: the TV's gaps between cards and above sections.
@@ -162,6 +164,7 @@ class _SportsScreenState extends State<SportsScreen> with KeepFresh {
                                 color: liveColor(context),
                                 label: 'Live now',
                                 count: d.liveTotal,
+                                autofocus: true,
                                 onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const MatchesScreen.live())),
                               ),
                             ),
@@ -264,12 +267,13 @@ class _SportsScreenState extends State<SportsScreen> with KeepFresh {
 }
 
 class _ShortcutTile extends StatelessWidget {
-  const _ShortcutTile({required this.icon, required this.color, required this.label, required this.onTap, this.count});
+  const _ShortcutTile({required this.icon, required this.color, required this.label, required this.onTap, this.count, this.autofocus = false});
   final IconData icon;
   final Color color;
   final String label;
   final VoidCallback onTap;
   final int? count;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -279,8 +283,10 @@ class _ShortcutTile extends StatelessWidget {
       color: cs.surfaceContainer,
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
+      child: FocusInk(
         onTap: onTap,
+        radius: 16,
+        autofocus: autofocus,
         child: SizedBox(
           height: 72,
           child: Padding(
@@ -327,7 +333,7 @@ class _SportTile extends StatelessWidget {
       color: cs.surfaceContainer,
       borderRadius: BorderRadius.circular(14),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
+      child: FocusInk(
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),

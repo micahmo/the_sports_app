@@ -18,6 +18,8 @@ The site can be swapped for another in one place in the code. Until October 2026
   <img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" width="25%" />
 </a>
 
+**Android TV / Google TV:** the same `.apk`, with a TV layout for the remote. Install it with a sideloading app such as Downloader from the latest release page above.
+
 **Windows:** download `sports-windows-x64-<version>.zip` from the [latest release](https://github.com/micahmo/the_sports_app/releases/latest), unzip it anywhere and run `sports.exe`. Nothing to install.
 
 **Roku:** there's also a Roku version, installed through the Roku's developer mode. It needs a small Chrome service running on your network; see [roku/README.md](roku/README.md) for setup.

@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.os.Build
@@ -141,6 +143,14 @@ class MainActivity : FlutterActivity() {
         // The app carried over from the other screen: tell it where it is now.
         if (engineReused) carChannel.invokeMethod("attached", isOnCar())
 
+        // ------ TV channel: an Android TV, used with a remote ------
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "tv").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isTv" -> result.success(isTv())
+                else -> result.notImplemented()
+            }
+        }
+
         // ------ Link channel: started straight into a stream ------
         // am start ... --es link "match=<id>&stream=<embed address>", the
         // TV's form (see lib/src/deep_link.dart).
@@ -151,6 +161,11 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+
+    // Either sign will do: not every TV box declares the first.
+    private fun isTv(): Boolean =
+        packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            (getSystemService(Context.UI_MODE_SERVICE) as UiModeManager).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
 
     // The car's display this activity is on, if it is (see onDestroy).
     private var carDisplayId: Int? = null

@@ -11,6 +11,7 @@ import 'src/desktop/window_state.dart';
 import 'src/screens/sports_screen.dart';
 import 'src/widgets/keep_fresh.dart';
 import 'src/theme.dart';
+import 'src/tv.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -22,6 +23,7 @@ Future<void> main(List<String> args) async {
   }
   await loadThemeMode();
   await loadCarScreen();
+  await loadTv();
   runApp(const SportsApp());
   // Started with a link into a stream (see DeepLink): open it once Home is up.
   final String? link = await DeepLink.initial(args);
@@ -50,8 +52,9 @@ class SportsApp extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge(<Listenable>[themeModeNotifier, onCarScreen]),
       builder: (BuildContext context, Widget? _) {
-        // Always dark on a car's screen, whatever the phone is set to.
-        final ThemeMode mode = onCarScreen.value ? ThemeMode.dark : themeModeNotifier.value;
+        // Always dark on a car's screen, whatever the phone is set to, and on
+        // a TV, as on the Roku.
+        final ThemeMode mode = onCarScreen.value || onTv ? ThemeMode.dark : themeModeNotifier.value;
         return MaterialApp(
           title: 'sports',
           theme: buildLightTheme(),
@@ -63,10 +66,14 @@ class SportsApp extends StatelessWidget {
           // Esc goes back from any screen, for desktop. Screens that need Esc
           // for something else first (the player's fullscreen) handle it
           // themselves before it gets here.
-          builder: (BuildContext context, Widget? child) => CallbackShortcuts(
-            bindings: <ShortcutActivator, VoidCallback>{const SingleActivator(LogicalKeyboardKey.escape): () => _navigatorKey.currentState?.maybePop()},
-            child: Focus(autofocus: true, child: Platform.isWindows ? WindowScale(child: child!) : child!),
-          ),
+          // A TV has a Back button instead, and a focus out here would keep
+          // the screens' own first focus from being taken.
+          builder: (BuildContext context, Widget? child) => onTv
+              ? TvMargins(child: child!)
+              : CallbackShortcuts(
+                  bindings: <ShortcutActivator, VoidCallback>{const SingleActivator(LogicalKeyboardKey.escape): () => _navigatorKey.currentState?.maybePop()},
+                  child: Focus(autofocus: true, child: Platform.isWindows ? WindowScale(child: child!) : child!),
+                ),
           debugShowCheckedModeBanner: false,
         );
       },

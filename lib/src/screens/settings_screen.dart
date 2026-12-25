@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../app_version.dart';
 import '../desktop/updater.dart';
 import '../theme.dart';
+import '../tv.dart';
 import '../widgets/match_widgets.dart' show CardSegment, ScreenFrame, ScreenSpinner, ScreenTitle, SectionLabel;
 
 class SettingsScreen extends StatefulWidget {
@@ -75,7 +76,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     return ScreenFrame(
       child: Scaffold(
-        appBar: AppBar(title: const ScreenTitle('Settings')),
+        appBar: AppBar(automaticallyImplyLeading: !onTv, title: const ScreenTitle('Settings')),
         // Clear of a landscape phone's camera cutout, as the app bar is.
         body: SafeArea(
           top: false,
@@ -87,29 +88,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
               : ListView(
                   padding: EdgeInsets.fromLTRB(16, 4, 16, 24 + MediaQuery.paddingOf(context).bottom),
                   children: <Widget>[
-                    const SectionLabel('Appearance'),
-                    _card(
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 480),
-                          child: ValueListenableBuilder<ThemeMode>(
-                            valueListenable: themeModeNotifier,
-                            builder: (BuildContext context, ThemeMode mode, Widget? _) {
-                              return SegmentedButton<ThemeMode>(
-                                segments: const <ButtonSegment<ThemeMode>>[
-                                  ButtonSegment<ThemeMode>(value: ThemeMode.system, label: Text('System'), icon: Icon(Icons.brightness_auto)),
-                                  ButtonSegment<ThemeMode>(value: ThemeMode.light, label: Text('Light'), icon: Icon(Icons.light_mode)),
-                                  ButtonSegment<ThemeMode>(value: ThemeMode.dark, label: Text('Dark'), icon: Icon(Icons.dark_mode)),
-                                ],
-                                selected: <ThemeMode>{mode},
-                                onSelectionChanged: (Set<ThemeMode> s) => setThemeMode(s.first),
-                              );
-                            },
+                    // A TV is always dark.
+                    if (!onTv) const SectionLabel('Appearance'),
+                    if (!onTv)
+                      _card(
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 480),
+                            child: ValueListenableBuilder<ThemeMode>(
+                              valueListenable: themeModeNotifier,
+                              builder: (BuildContext context, ThemeMode mode, Widget? _) {
+                                return SegmentedButton<ThemeMode>(
+                                  segments: const <ButtonSegment<ThemeMode>>[
+                                    ButtonSegment<ThemeMode>(value: ThemeMode.system, label: Text('System'), icon: Icon(Icons.brightness_auto)),
+                                    ButtonSegment<ThemeMode>(value: ThemeMode.light, label: Text('Light'), icon: Icon(Icons.light_mode)),
+                                    ButtonSegment<ThemeMode>(value: ThemeMode.dark, label: Text('Dark'), icon: Icon(Icons.dark_mode)),
+                                  ],
+                                  selected: <ThemeMode>{mode},
+                                  onSelectionChanged: (Set<ThemeMode> s) => setThemeMode(s.first),
+                                );
+                              },
+                            ),
                           ),
                         ),
                       ),
-                    ),
                     const SectionLabel('Favorite teams and channels'),
                     _card(
                       ConstrainedBox(
@@ -117,13 +120,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
-                            TextField(
-                              controller: _controller,
-                              onChanged: _onChanged,
-                              minLines: 1,
-                              maxLines: 3,
-                              textInputAction: TextInputAction.done,
-                              decoration: const InputDecoration(hintText: 'e.g., Patriots, Celtics', border: OutlineInputBorder()),
+                            TvTextField(
+                              child: TextField(
+                                controller: _controller,
+                                onChanged: _onChanged,
+                                minLines: 1,
+                                maxLines: 3,
+                                textInputAction: TextInputAction.done,
+                                decoration: const InputDecoration(hintText: 'e.g., Patriots, Celtics', border: OutlineInputBorder()),
+                              ),
                             ),
                             const SizedBox(height: 8),
                             Text('Separate with commas. Duplicates are ignored, spaces are trimmed.', style: Theme.of(context).textTheme.bodySmall),

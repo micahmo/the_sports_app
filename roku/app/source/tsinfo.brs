@@ -236,3 +236,81 @@ function tsFirstStamp(ba as Object) as Double
     end while
     return -1
 end function
+
+' The last video frame's stamp in ba (whole packets), as tsFirstStamp's, or -1.
+function tsLastStamp(ba as Object) as Double
+    i = Int(ba.Count() / 188) * 188 - 188
+    while i >= 0
+        if ba[i] = &h47 and (ba[i + 1] and &h40) <> 0 then
+            p = i + 4
+            if (ba[i + 3] and &h20) <> 0 then p = p + 1 + ba[i + 4]
+            if p + 18 < i + 188 then
+                if ba[p] = 0 and ba[p + 1] = 0 and ba[p + 2] = 1 and ba[p + 3] >= &hE0 and ba[p + 3] <= &hEF then
+                    flags = Int(ba[p + 7] / 64)
+                    if flags = 3 then return timestamp(ba, p + 14)
+                    if flags = 2 then return timestamp(ba, p + 9)
+                end if
+            end if
+        end if
+        i = i - 188
+    end while
+    return -1
+end function
+
+' Every timestamp in MPEG-TS ba (PES PTS/DTS, adaptation-field PCR) moved back
+' by ticks (90 kHz; below 0, on), in place, wrapping at 33 bits. Stops at a packet that
+' isn't one.
+sub shiftClock(ba as Object, ticks as Double)
+    n = ba.Count()
+    i = 0
+    while i + 188 <= n
+        if ba[i] <> &h47 then return
+        b3 = ba[i + 3]
+        p = i + 4
+        if (b3 and &h20) <> 0 then
+            alen = ba[i + 4]
+            if alen > 0 and (ba[i + 5] and &h10) <> 0 and alen >= 7 then shiftPcr(ba, i + 6, ticks)
+            p = p + 1 + alen
+        end if
+        if (ba[i + 1] and &h40) <> 0 and (b3 and &h10) <> 0 and p + 18 < i + 188 then
+            if ba[p] = 0 and ba[p + 1] = 0 and ba[p + 2] = 1 and (ba[p + 3] = &hBD or ba[p + 3] >= &hC0) then
+                flags = Int(ba[p + 7] / 64)
+                if flags >= 2 then putStamp(ba, p + 9, timestamp(ba, p + 9) - ticks)
+                if flags = 3 then putStamp(ba, p + 14, timestamp(ba, p + 14) - ticks)
+            end if
+        end if
+        i = i + 188
+    end while
+end sub
+
+' A PTS/DTS (5 bytes at at) set to t, keeping its 4-bit prefix and marker bits.
+sub putStamp(ba as Object, at as Integer, t as Double)
+    if t < 0 then t = t + 8589934592#
+    if t >= 8589934592# then t = t - 8589934592#
+    hi = Int(t / 1073741824#)
+    r = Int(t - hi * 1073741824#)
+    ba[at] = (ba[at] and &hF0) + hi * 2 + 1
+    ba[at + 1] = r \ 4194304
+    r = r mod 4194304
+    ba[at + 2] = (r \ 32768) * 2 + 1
+    r = r mod 32768
+    ba[at + 3] = r \ 128
+    ba[at + 4] = (r mod 128) * 2 + 1
+end sub
+
+' A PCR (6 bytes at at): its 33-bit base moved back by ticks, extension kept.
+sub shiftPcr(ba as Object, at as Integer, ticks as Double)
+    base = ba[at] * 33554432# + ba[at + 1] * 131072# + ba[at + 2] * 512# + ba[at + 3] * 2# + Int(ba[at + 4] / 128)
+    base = base - ticks
+    if base < 0 then base = base + 8589934592#
+    if base >= 8589934592# then base = base - 8589934592#
+    hi = Int(base / 33554432#)
+    r = Int(base - hi * 33554432#)
+    ba[at] = hi
+    ba[at + 1] = r \ 131072
+    r = r mod 131072
+    ba[at + 2] = r \ 512
+    r = r mod 512
+    ba[at + 3] = r \ 2
+    ba[at + 4] = (r mod 2) * 128 + (ba[at + 4] and &h7F)
+end sub

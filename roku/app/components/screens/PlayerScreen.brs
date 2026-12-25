@@ -182,6 +182,8 @@ sub init()
     m.backReady = false
     m.backOffered = false
     m.backNote = false
+    m.backSticky = false
+    m.backDismissed = false
     ' The stream fallen back to stalled too: an outage they shared, not the
     ' one picked going (see onBackResult).
     m.sharedOutage = false
@@ -786,6 +788,14 @@ sub onVideoState()
         m.holdPending = false
         m.holding = true
         m.startFill = false
+        ' It takes over from a pause before running dry that ran dry anyway:
+        ' still marked paused, "playing" after the hold left the spinner up
+        ' over the moving picture (2026-12-23 21:08:18, a minute or more).
+        m.dryPaused = false
+        m.fillAll = false
+        m.fillFinishing = false
+        m.fillPct.visible = false
+        m.dryDim.visible = false
         ' (Its own mute, till it's uncovered.)
         m.fillMuted = false
         m.stall.control = "stop"
@@ -987,6 +997,17 @@ sub onDryCheck()
     if m.task = invalid or m.video.content = invalid then return
     checkQuiet()
     ahead = m.task.servedSecs - m.served0 - m.video.position
+    ' Less than nothing in hand can't be: the position jumped over a gap
+    ' nothing measured. Left that far low, the count never reached the cushion
+    ' that ends a pause (-4 s with video playing, 2026-12-23 21:08:07). It's
+    ' playing, so it has some: the cushion, as steady it holds 10-20 s. (From
+    ' 0, it paused twice more with 16 s here the full player didn't ask for,
+    ' then started a new one: staged.)
+    if ahead < -0.5 and m.video.state = "playing" and not m.seeking and not m.holding then
+        print logTime(); "[player] the count says "; ahead; " s in hand (position "; m.video.position; "): counting again from the cushion"
+        ahead = appPlayer().tvCushionSecs
+        m.served0 = m.task.servedSecs - m.video.position - ahead
+    end if
     ' Starting, 0% while the player buffers, before the fill (see showFillPct).
     if m.startFill and m.video.state = "buffering" then
         if not m.fillPct.visible then
@@ -1683,6 +1704,8 @@ sub showNote(text as String, ms = 0 as Integer)
     ' The note takes the pill's place at once, as on the phone.
     setShown(m.pill, false, 0)
     m.noteTimer.control = "stop"
+    ' Under 0: up until something takes it down.
+    if ms < 0 then return
     if ms = 0 then ms = appPlayer().switchedNoteMs
     m.noteTimer.duration = ms / 1000
     m.noteTimer.control = "start"
@@ -1693,8 +1716,11 @@ end sub
 ' Fallen back from the stream picked: every tvBackCheckMs, a browser session in
 ' the background (MintTask, probe) looks for a working playlist on its page, as
 ' when finding a new link, and closes again. tvBackChecks in a row and it's
-' offered (offerBack): a note, "NFL RedZone (HD) is back · OK to switch", by
-' itself the first time, then with the title bar; OK while it's up goes back.
+' offered (offerBack): a note, "NFL RedZone (HD) is back · OK to switch", that
+' stays up by itself until the user brings up the title bar (any button but
+' OK) and leaves it; from then on it comes and goes with the bar. OK while
+' it's up goes back. (Up only 8 s, it was easy to miss, and finding it meant
+' bringing up the bar to look, 2026-12-14.)
 ' Offered, not switched to: switching is a fresh start, poster and fill, and
 ' the user would rather no spinners once live. (RedZone's HD feed was gone
 ' for ~10 minutes, 2026-11-01 15:26, the fallback on 540p, and the user had to
@@ -1707,6 +1733,8 @@ sub startBackWatch()
     m.backOk = 0
     m.backReady = false
     m.backOffered = false
+    m.backSticky = false
+    m.backDismissed = false
     m.backTimer.control = "stop"
     m.backTimer.control = "start"
 end sub
@@ -1763,6 +1791,7 @@ end sub
 sub withdrawBack()
     m.backReady = false
     m.backOffered = false
+    m.backSticky = false
     if m.backNote and m.note.shown then setShown(m.note, false, 250)
     m.backNote = false
 end sub
@@ -1774,7 +1803,11 @@ sub offerBack()
     clearFailed(m.picked.embedUrl)
     if not m.backOffered then
         m.backOffered = true
-        showBackNote(appPlayer().upOfferMs)
+        ' Left once already: with the bar only (showBar).
+        if not m.backDismissed then
+            m.backSticky = true
+            showBackNote(-1)
+        end if
     end if
 end sub
 
@@ -1784,6 +1817,11 @@ sub showBackNote(ms as Integer)
 end sub
 
 sub onNoteTimer()
+    ' Another note was over the offer that stays up: the offer back.
+    if m.backSticky and m.backReady then
+        showBackNote(-1)
+        return
+    end if
     setShown(m.note, false, 250)
     if m.bar.shown then setShown(m.pill, not m.rowOpen and hasRow(), 0)
 end sub
@@ -2368,7 +2406,12 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
         return true
     end if
     ' Any press: the "Switched to" note has done its job, and would sit where
-    ' the pill and row go.
+    ' the pill and row go. An offer that was staying up by itself now comes
+    ' and goes with the bar (showBar puts it back with it).
+    if m.backSticky then
+        m.backSticky = false
+        m.backDismissed = true
+    end if
     if m.note.shown then
         setShown(m.note, false, 250)
         m.noteTimer.control = "stop"
