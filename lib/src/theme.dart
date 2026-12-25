@@ -108,6 +108,26 @@ final ButtonStyle _tvButton = ButtonStyle(
   backgroundColor: WidgetStateProperty.resolveWith((Set<WidgetState> s) => s.contains(WidgetState.focused) ? AppPalette.cardHighest : null),
 );
 
+/// The same for a filled button, already the ring's color.
+final ButtonStyle _tvFilledButton = ButtonStyle(
+  side: WidgetStateProperty.resolveWith((Set<WidgetState> s) => s.contains(WidgetState.focused) ? const BorderSide(color: Colors.white, width: 2.5) : null),
+);
+
+/// On a TV pages change at once, as on the Roku: a Chromecast couldn't keep up
+/// with sliding them, least of all to and from a playing stream.
+class _NoTransition extends PageTransitionsBuilder {
+  const _NoTransition();
+
+  @override
+  Duration get transitionDuration => Duration.zero;
+
+  @override
+  Duration get reverseTransitionDuration => Duration.zero;
+
+  @override
+  Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) => child;
+}
+
 ThemeData buildDarkTheme() {
   const ColorScheme scheme = ColorScheme.dark(
     primary: _darkPrimary,
@@ -138,7 +158,10 @@ ThemeData buildDarkTheme() {
     // the default is too dim against this background.
     hintColor: _darkOnSurfaceVariant,
     dividerColor: scheme.outlineVariant,
+    pageTransitionsTheme: onTv ? const PageTransitionsTheme(builders: <TargetPlatform, PageTransitionsBuilder>{TargetPlatform.android: _NoTransition()}) : null,
     iconButtonTheme: onTv ? IconButtonThemeData(style: _tvButton) : null,
+    outlinedButtonTheme: onTv ? OutlinedButtonThemeData(style: _tvButton) : null,
+    filledButtonTheme: onTv ? FilledButtonThemeData(style: _tvFilledButton) : null,
     textButtonTheme: onTv ? TextButtonThemeData(style: _tvButton) : null,
     appBarTheme: AppBarTheme(backgroundColor: scheme.surface, foregroundColor: scheme.onSurface, elevation: 0, scrolledUnderElevation: _phone ? null : 0),
   );

@@ -18,6 +18,14 @@ Future<void> loadTv() async {
   if (onTv) FocusManager.instance.highlightStrategy = FocusHighlightStrategy.alwaysTraditional;
 }
 
+/// The corners of a TV's cards, and of the ring around the focused one: the
+/// same, so the ring follows the card's edge.
+const double kTvCardRadius = 14;
+
+/// How far what's over the video keeps from the screen's sides: less than the
+/// screens' margins, as it has the picture around it, not an empty edge.
+const double kTvOverlaySide = 24;
+
 /// The space TVs may cut off, as the screen's padding: everything that already
 /// keeps clear of a phone's cutout and bars keeps clear of it too, while
 /// backgrounds and the video still reach the edges. The sides are the Roku's

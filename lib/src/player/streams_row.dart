@@ -12,8 +12,8 @@ import 'stream_quality.dart';
 // on the right, opened from the Streams pill (see DESIGN_NOTES, "Streams row").
 // Always drawn over video, so always in the dark theme's colours.
 
-// A TV's row fits all six cards, clear of the screen's edges.
-final double _cardWidth = onTv ? 134 : 150;
+// A TV's row fits all six cards.
+final double _cardWidth = onTv ? 140 : 150;
 const double _cardHeight = 96;
 
 /// The small pill that opens the row: tapped or clicked (never just hovered,
@@ -112,11 +112,13 @@ class StreamsRow extends StatelessWidget {
           onPointerMove: (_) => onActivity(),
           child: Container(
             color: Colors.black.withValues(alpha: PlayerTuning.overlayPercent / 100),
-            padding: EdgeInsets.fromLTRB(0, 10, 0, 12 + MediaQuery.paddingOf(context).bottom),
+            padding: onTv ? const EdgeInsets.fromLTRB(0, 12, 0, 20) : EdgeInsets.fromLTRB(0, 10, 0, 12 + MediaQuery.paddingOf(context).bottom),
             // Sideways when a narrow screen can't fit them all.
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.only(left: 12 + MediaQuery.paddingOf(context).left, right: 12 + MediaQuery.paddingOf(context).right),
+              padding: onTv
+                  ? const EdgeInsets.symmetric(horizontal: kTvOverlaySide)
+                  : EdgeInsets.only(left: 12 + MediaQuery.paddingOf(context).left, right: 12 + MediaQuery.paddingOf(context).right),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: sections),
             ),
           ),

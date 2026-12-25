@@ -369,7 +369,7 @@ class MatchRow extends StatelessWidget {
       color: selected ? cs.surfaceContainerHighest : Colors.transparent,
       child: FocusInk(
         onTap: onTap,
-        radius: 18,
+        radius: kTvCardRadius,
         autofocus: autofocus,
         focusNode: focusNode,
         onFocused: onFocused,
@@ -425,17 +425,20 @@ class CardSegment extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    const Radius r = Radius.circular(20);
+    // On a TV each row is a card of its own, as on the Roku: the focus ring is
+    // rounded, and around a square row in the middle of a joined card the row's
+    // corners stuck out from under it.
+    final Radius r = Radius.circular(onTv ? kTvCardRadius : 20);
     return Padding(
-      padding: EdgeInsets.symmetric(horizontal: horizontalMargin),
+      padding: EdgeInsets.fromLTRB(horizontalMargin, 0, horizontalMargin, onTv && !last ? tvSpacing(16) : 0),
       child: Material(
         color: cs.surfaceContainer,
         clipBehavior: Clip.antiAlias,
-        borderRadius: BorderRadius.vertical(top: first ? r : Radius.zero, bottom: last ? r : Radius.zero),
+        borderRadius: BorderRadius.vertical(top: first || onTv ? r : Radius.zero, bottom: last || onTv ? r : Radius.zero),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            if (!first) Divider(height: 1, thickness: 1, color: cs.outlineVariant),
+            if (!first && !onTv) Divider(height: 1, thickness: 1, color: cs.outlineVariant),
             if (fill) Expanded(child: child) else child,
           ],
         ),

@@ -5,13 +5,13 @@ import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 import 'src/car.dart';
 import 'src/deep_link.dart';
-import 'src/desktop/updater.dart';
 import 'src/desktop/window_scale.dart';
 import 'src/desktop/window_state.dart';
 import 'src/screens/sports_screen.dart';
 import 'src/widgets/keep_fresh.dart';
 import 'src/theme.dart';
 import 'src/tv.dart';
+import 'src/updater.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -33,7 +33,7 @@ Future<void> main(List<String> args) async {
       if (nav != null) DeepLink.open(nav, link);
     });
   }
-  // Desktop: a newer release? Asked once the first screen is up (the ask
+  // Desktop and TV: a newer release? Asked once the first screen is up (the ask
   // doesn't hold it up), then again later on Home (see Updater.checkAutomatically).
   // It was 3 s on, and the offer came after the user had started clicking
   // around (2026-11-01). Not when starting into a stream (a link): asked once

@@ -3,17 +3,21 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../app_version.dart';
-import '../generated/app_data.dart';
-import 'window_state.dart';
+import 'app_version.dart';
+import 'desktop/window_state.dart';
+import 'generated/app_data.dart';
+import 'tv.dart';
 
-/// Desktop: finds a newer release on GitHub, offers it, and installs it over
-/// this copy of the app, then starts it again. (Android updates through
-/// Obtainium; the Roku can only point at a new release, since installing needs
-/// its developer-mode password.)
+/// Desktop and Android TV: finds a newer release on GitHub, offers it, and
+/// installs it over this copy of the app. Desktop then starts it again; on a TV
+/// Android asks before installing, and offers to open it after. (Phones update
+/// through Obtainium; the Roku can only point at a new release, since installing
+/// needs its developer-mode password.)
 class Updater {
   Updater._();
 
@@ -24,7 +28,7 @@ class Updater {
   static const String releasesPage = 'https://github.com/micahmo/the_sports_app/releases/latest';
   static const String _autoKey = 'updateCheckAutomatically';
 
-  static bool get available => Platform.isWindows && version.isNotEmpty;
+  static bool get available => (Platform.isWindows || onTv) && version.isNotEmpty;
 
   static Future<bool> checksAutomatically() async => (await SharedPreferences.getInstance()).getBool(_autoKey) ?? true;
 
@@ -95,7 +99,7 @@ class Updater {
       for (final dynamic a in j['assets'] as List<dynamic>? ?? <dynamic>[]) {
         final Map<String, dynamic> asset = a as Map<String, dynamic>;
         final String name = asset['name'] as String? ?? '';
-        if (name.startsWith('sports-windows-x64-') && name.endsWith('.zip')) {
+        if (onTv ? name == 'sports-$tag.apk' : name.startsWith('sports-windows-x64-') && name.endsWith('.zip')) {
           return _Release(tag, j['body'] as String? ?? '', asset['browser_download_url'] as String, (asset['size'] as num).toInt());
         }
       }
@@ -119,7 +123,7 @@ class Updater {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Text('You have $version. Update now? The app restarts on the new version.'),
+                Text(onTv ? 'You have $version. Update now?' : 'You have $version. Update now? The app restarts on the new version.'),
                 if (release.notes.trim().isNotEmpty) ...<Widget>[
                   const SizedBox(height: 16),
                   Text("What's new", style: Theme.of(c).textTheme.titleSmall),
@@ -132,7 +136,7 @@ class Updater {
         ),
         actions: <Widget>[
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Not now')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Update')),
+          FilledButton(autofocus: onTv, onPressed: () => Navigator.pop(c, true), child: const Text('Update')),
         ],
       ),
     );
@@ -142,6 +146,7 @@ class Updater {
   }
 
   static Future<void> _install(BuildContext context, _Release release) async {
+    if (onTv) return _installOnTv(context, release);
     final Directory appDir = File(Platform.resolvedExecutable).parent;
     // Unzipped somewhere Windows won't let us write (Program Files): the user
     // has to replace it themselves.
@@ -149,28 +154,57 @@ class Updater {
       await _manual(context, "This copy of the app is in a folder it can't write to, so it can't update itself.");
       return;
     }
+    final File zip = File('${Directory.systemTemp.path}\\sports-update-${release.version}.zip');
+    if (await _downloadShown(context, release, zip)) await _replaceAndRestart(zip, appDir);
+  }
+
+  // Android installs it: it asks first (and the first time, to allow this app
+  // to install), and refuses an APK that isn't signed as this one is.
+  static Future<void> _installOnTv(BuildContext context, _Release release) async {
+    // The folder MainActivity shares with the installer (update_paths.xml).
+    // Emptied first: an installed update leaves its APK behind.
+    final Directory dir = Directory('${(await getTemporaryDirectory()).path}/updates');
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+    dir.createSync(recursive: true);
+    final File apk = File('${dir.path}/sports-${release.version}.apk');
+    if (!context.mounted || !await _downloadShown(context, release, apk)) return;
+    // The download's box off the screen: back here if the install's canceled.
+    if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
+    try {
+      await const MethodChannel('tv').invokeMethod<void>('install', apk.path);
+    } catch (_) {
+      if (context.mounted) await _manual(context, "Android couldn't open the installer.");
+    }
+  }
+
+  /// Downloads it under a box showing how far along it is, which stays up;
+  /// false, and says so instead, if it doesn't finish.
+  static Future<bool> _downloadShown(BuildContext context, _Release release, File to) async {
     final ValueNotifier<double?> progress = ValueNotifier<double?>(null);
     unawaited(
       showDialog<void>(
         context: context,
         barrierDismissible: false,
-        builder: (BuildContext c) => AlertDialog(
-          title: Text('Downloading ${release.version}'),
-          content: ValueListenableBuilder<double?>(valueListenable: progress, builder: (_, double? v, _) => LinearProgressIndicator(value: v)),
+        // A TV's Back would close the box with the download still going.
+        builder: (BuildContext c) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            title: Text('Downloading ${release.version}'),
+            content: ValueListenableBuilder<double?>(valueListenable: progress, builder: (_, double? v, _) => LinearProgressIndicator(value: v)),
+          ),
         ),
       ),
     );
-    final File zip = File('${Directory.systemTemp.path}\\sports-update-${release.version}.zip');
     try {
-      await _download(release, zip, progress);
+      await _download(release, to, progress);
+      return true;
     } catch (_) {
       if (context.mounted) {
         Navigator.of(context, rootNavigator: true).pop();
         await _manual(context, "The download didn't finish.");
       }
-      return;
+      return false;
     }
-    await _replaceAndRestart(zip, appDir);
   }
 
   static bool _writable(Directory dir) {
@@ -184,10 +218,10 @@ class Updater {
     }
   }
 
-  static Future<void> _download(_Release release, File zip, ValueNotifier<double?> progress) async {
+  static Future<void> _download(_Release release, File to, ValueNotifier<double?> progress) async {
     final http.StreamedResponse r = await http.Client().send(http.Request('GET', Uri.parse(release.url)));
     if (r.statusCode != 200) throw HttpException('HTTP ${r.statusCode}');
-    final IOSink out = zip.openWrite();
+    final IOSink out = to.openWrite();
     int got = 0;
     await for (final List<int> chunk in r.stream) {
       out.add(chunk);
@@ -195,7 +229,7 @@ class Updater {
       progress.value = got / release.size;
     }
     await out.close();
-    if (await zip.length() != release.size) throw const FileSystemException('Incomplete download');
+    if (await to.length() != release.size) throw const FileSystemException('Incomplete download');
   }
 
   // The running app can't overwrite itself (Windows locks its exe and DLLs), so
@@ -228,6 +262,17 @@ try {
   }
 
   static Future<void> _manual(BuildContext context, String why) async {
+    if (onTv) {
+      await showDialog<void>(
+        context: context,
+        builder: (BuildContext c) => AlertDialog(
+          title: const Text("Couldn't update"),
+          content: Text('$why Try again later from Settings.'),
+          actions: <Widget>[FilledButton(autofocus: true, onPressed: () => Navigator.pop(c), child: const Text('Close'))],
+        ),
+      );
+      return;
+    }
     final bool? open = await showDialog<bool>(
       context: context,
       builder: (BuildContext c) => AlertDialog(

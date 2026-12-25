@@ -7,6 +7,7 @@ import '../api/models.dart';
 import '../api/backend.dart';
 import '../theme.dart';
 import '../tv.dart';
+import '../widgets/edge_fade.dart';
 import '../widgets/focus_ink.dart';
 import '../widgets/match_widgets.dart';
 import '../widgets/keep_fresh.dart';
@@ -353,16 +354,15 @@ class _MatchesScreenState extends State<MatchesScreen> with KeepFresh {
         ),
       );
     }
-    return SizedBox(
-      height: 36,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: chips.length,
-        separatorBuilder: (BuildContext _, int __) => const SizedBox(width: 8),
-        itemBuilder: (BuildContext _, int i) => chips[i],
-      ),
+    final Widget row = ListView.separated(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      itemCount: chips.length,
+      separatorBuilder: (BuildContext _, int __) => const SizedBox(width: 8),
+      itemBuilder: (BuildContext _, int i) => chips[i],
     );
+    // On a TV there's no line beside the list for the last chip to run into.
+    return SizedBox(height: 36, child: onTv ? EdgeFade(margin: 16, child: row) : row);
   }
 
   @override
@@ -430,7 +430,8 @@ class _MatchesScreenState extends State<MatchesScreen> with KeepFresh {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       SizedBox(width: _kListWidth, child: list),
-                      VerticalDivider(width: 1, thickness: 1, color: Theme.of(context).colorScheme.outlineVariant),
+                      // The Roku has just the gap.
+                      if (!onTv) VerticalDivider(width: 1, thickness: 1, color: Theme.of(context).colorScheme.outlineVariant),
                       Expanded(
                         child: selected == null
                             ? const SizedBox.shrink()

@@ -19,11 +19,13 @@ import android.util.Rational
 import android.view.Display
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 class MainActivity : FlutterActivity() {
 
@@ -147,6 +149,12 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "tv").setMethodCallHandler { call, result ->
             when (call.method) {
                 "isTv" -> result.success(isTv())
+                "install" -> try {
+                    installUpdate(File(call.arguments as String))
+                    result.success(null)
+                } catch (e: Exception) {
+                    result.error("install", e.message, null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -160,6 +168,17 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    // Hands a downloaded update (Updater) to Android's installer, which asks
+    // the user before installing it.
+    private fun installUpdate(apk: File) {
+        val uri = FileProvider.getUriForFile(this, "$packageName.updates", apk)
+        startActivity(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 
     // Either sign will do: not every TV box declares the first.

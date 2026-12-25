@@ -149,111 +149,143 @@ class _SportsScreenState extends State<SportsScreen> with KeepFresh {
                   final double gap = tv ? tvSpacing(TvLayout.gap) : 8;
                   final double rowGap = tv ? tvSpacing(16) : 8;
                   final double above = tv ? tvSpacing(TvLayout.sectionGap) - 16 : 0;
+                  final List<Widget> sections = <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: _ShortcutTile(
+                            icon: Icons.live_tv,
+                            color: liveColor(context),
+                            label: 'Live now',
+                            count: d.liveTotal,
+                            autofocus: true,
+                            onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const MatchesScreen.live())),
+                          ),
+                        ),
+                        SizedBox(width: gap),
+                        Expanded(
+                          child: _ShortcutTile(
+                            icon: Icons.local_fire_department,
+                            color: popularColor(context),
+                            label: 'Popular',
+                            onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const MatchesScreen.livePopular())),
+                          ),
+                        ),
+                        SizedBox(width: gap),
+                        Expanded(
+                          child: _ShortcutTile(
+                            icon: Icons.favorite,
+                            color: favoriteColor(context),
+                            label: 'Favorites',
+                            onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const MatchesScreen.liveFavorites())),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (d.top.isNotEmpty) ...<Widget>[
+                      SizedBox(height: above),
+                      const SectionLabel('Most watched now'),
+                      if (wide)
+                        // Side by side as separate cards; each opens the live
+                        // list with that match's streams alongside.
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              for (int i = 0; i < d.top.length; i++) ...<Widget>[
+                                if (i > 0) SizedBox(width: gap),
+                                Expanded(
+                                  child: CardSegment(
+                                    first: true,
+                                    last: true,
+                                    horizontalMargin: 0,
+                                    fill: true,
+                                    child: MatchRow(
+                                      match: d.top[i],
+                                      categoryLabel: sportsNames[d.top[i].category] ?? d.top[i].category,
+                                      onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => MatchesScreen.live(initialMatch: d.top[i]))),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        )
+                      else
+                        for (int i = 0; i < d.top.length; i++)
+                          CardSegment(
+                            first: i == 0,
+                            last: i == d.top.length - 1,
+                            horizontalMargin: 0,
+                            child: MatchRow(
+                              match: d.top[i],
+                              categoryLabel: sportsNames[d.top[i].category] ?? d.top[i].category,
+                              onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => StreamsScreen(matchItem: d.top[i]))),
+                            ),
+                          ),
+                    ],
+                    SizedBox(height: above),
+                    const SectionLabel('All sports'),
+                  ];
+                  // Two on a phone; on desktop as many ~260px tiles as fit.
+                  Widget grid(int columns, double tileHeight) => GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    padding: EdgeInsets.zero,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: columns,
+                      mainAxisSpacing: rowGap,
+                      crossAxisSpacing: gap,
+                      mainAxisExtent: tileHeight,
+                    ),
+                    itemCount: d.sports.length,
+                    itemBuilder: (BuildContext _, int i) {
+                      final Sport s = d.sports[i];
+                      return _SportTile(
+                        sport: s,
+                        live: d.liveByCategory[s.id] ?? 0,
+                        onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => MatchesScreen.forSport(s))),
+                      );
+                    },
+                  );
+                  // On a TV everything fits on the screen, never scrolled:
+                  // the Roku's four to a row at its height, and with more
+                  // sports than that has room for, shorter tiles, then more
+                  // to a row.
+                  if (onTv) {
+                    return Padding(
+                      padding: EdgeInsets.fromLTRB(side, 4, side, MediaQuery.paddingOf(context).bottom),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          ...sections,
+                          Expanded(
+                            child: LayoutBuilder(
+                              builder: (BuildContext _, BoxConstraints room) {
+                                int columns = 4;
+                                double fit() {
+                                  final int rows = (d.sports.length / columns).ceil().clamp(1, 100);
+                                  return (room.maxHeight - (rows - 1) * rowGap) / rows;
+                                }
+
+                                while (fit() < 32 && columns < 6) {
+                                  columns++;
+                                }
+                                return grid(columns, fit().clamp(24, tvSpacing(84)).toDouble());
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
                   return RefreshIndicator(
                     onRefresh: _refresh,
                     notificationPredicate: pullToRefresh,
                     child: ListView(
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: EdgeInsets.fromLTRB(side, 4, side, 24 + MediaQuery.paddingOf(context).bottom),
-                      children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: _ShortcutTile(
-                                icon: Icons.live_tv,
-                                color: liveColor(context),
-                                label: 'Live now',
-                                count: d.liveTotal,
-                                autofocus: true,
-                                onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const MatchesScreen.live())),
-                              ),
-                            ),
-                            SizedBox(width: gap),
-                            Expanded(
-                              child: _ShortcutTile(
-                                icon: Icons.local_fire_department,
-                                color: popularColor(context),
-                                label: 'Popular',
-                                onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const MatchesScreen.livePopular())),
-                              ),
-                            ),
-                            SizedBox(width: gap),
-                            Expanded(
-                              child: _ShortcutTile(
-                                icon: Icons.favorite,
-                                color: favoriteColor(context),
-                                label: 'Favorites',
-                                onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const MatchesScreen.liveFavorites())),
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (d.top.isNotEmpty) ...<Widget>[
-                          SizedBox(height: above),
-                          const SectionLabel('Most watched now'),
-                          if (wide)
-                            // Side by side as separate cards; each opens the live
-                            // list with that match's streams alongside.
-                            IntrinsicHeight(
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: <Widget>[
-                                  for (int i = 0; i < d.top.length; i++) ...<Widget>[
-                                    if (i > 0) SizedBox(width: gap),
-                                    Expanded(
-                                      child: CardSegment(
-                                        first: true,
-                                        last: true,
-                                        horizontalMargin: 0,
-                                        fill: true,
-                                        child: MatchRow(
-                                          match: d.top[i],
-                                          categoryLabel: sportsNames[d.top[i].category] ?? d.top[i].category,
-                                          onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => MatchesScreen.live(initialMatch: d.top[i]))),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            )
-                          else
-                            for (int i = 0; i < d.top.length; i++)
-                              CardSegment(
-                                first: i == 0,
-                                last: i == d.top.length - 1,
-                                horizontalMargin: 0,
-                                child: MatchRow(
-                                  match: d.top[i],
-                                  categoryLabel: sportsNames[d.top[i].category] ?? d.top[i].category,
-                                  onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => StreamsScreen(matchItem: d.top[i]))),
-                                ),
-                              ),
-                        ],
-                        SizedBox(height: above),
-                        const SectionLabel('All sports'),
-                        GridView.builder(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          padding: EdgeInsets.zero,
-                          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                            // Two on a phone; on desktop as many ~260px tiles as fit.
-                            crossAxisCount: wide ? (content / 260).floor().clamp(2, 6) : 2,
-                            mainAxisSpacing: rowGap,
-                            crossAxisSpacing: gap,
-                            mainAxisExtent: 56,
-                          ),
-                          itemCount: d.sports.length,
-                          itemBuilder: (BuildContext _, int i) {
-                            final Sport s = d.sports[i];
-                            return _SportTile(
-                              sport: s,
-                              live: d.liveByCategory[s.id] ?? 0,
-                              onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => MatchesScreen.forSport(s))),
-                            );
-                          },
-                        ),
-                      ],
+                      children: <Widget>[...sections, grid(wide ? (content / 260).floor().clamp(2, 6) : 2, 56)],
                     ),
                   );
                 },
@@ -288,9 +320,9 @@ class _ShortcutTile extends StatelessWidget {
         radius: 16,
         autofocus: autofocus,
         child: SizedBox(
-          height: 72,
+          height: onTv ? tvSpacing(120) : 72,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            padding: onTv ? const EdgeInsets.fromLTRB(12, 7, 12, 6) : const EdgeInsets.fromLTRB(12, 10, 12, 10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.spaceBetween,

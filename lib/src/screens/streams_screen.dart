@@ -317,7 +317,7 @@ class _MatchHeader extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 4, 16, 0),
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: cs.surfaceContainer, borderRadius: BorderRadius.circular(20)),
+      decoration: BoxDecoration(color: cs.surfaceContainer, borderRadius: BorderRadius.circular(onTv ? kTvCardRadius : 20)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -398,7 +398,7 @@ class _StreamRow extends StatelessWidget {
       selected: lastPlayed,
       child: FocusInk(
         onTap: onTap,
-        radius: 18,
+        radius: kTvCardRadius,
         focusNode: focusNode,
         onLeft: onLeft,
         child: Padding(
@@ -3993,7 +3993,12 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
                                 onHover: (_) => _peekTitle(),
                                 child: Container(
                                   color: Colors.black.withValues(alpha: PlayerTuning.overlayPercent / 100),
-                                  padding: EdgeInsets.fromLTRB(onTv ? 48 : (onCarScreen.value ? 4 : 16), MediaQuery.paddingOf(context).top + 10, onTv ? 48 : 16, 10),
+                                  // A TV's bar is the Roku's: its sizes, the same space
+                                  // above as below (the screen's own margin on top of
+                                  // that left it bottom-heavy).
+                                  padding: onTv
+                                      ? const EdgeInsets.symmetric(horizontal: kTvOverlaySide, vertical: 14)
+                                      : EdgeInsets.fromLTRB(onCarScreen.value ? 4 : 16, MediaQuery.paddingOf(context).top + 10, 16, 10),
                                   child: Row(
                                     children: <Widget>[
                                       // On a car's screen the app is fullscreen, with no
@@ -4004,7 +4009,7 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
                                           icon: const Icon(Icons.arrow_back, color: Colors.white),
                                           onPressed: () => Navigator.of(context).maybePop(),
                                         ),
-                                      Padding(padding: const EdgeInsets.only(right: 12), child: TitleDiscs(match: _match)),
+                                      Padding(padding: EdgeInsets.only(right: onTv ? 2 : 12), child: TitleDiscs(match: _match, size: onTv ? 40 : 32)),
                                       Expanded(
                                         child: Column(
                                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -4014,20 +4019,20 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
                                               _match.title,
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
-                                              style: condensed(19, FontWeight.w600, color: Colors.white),
+                                              style: condensed(onTv ? 23 : 19, FontWeight.w600, color: Colors.white),
                                             ),
                                             // What you glance for first: quality, then which stream.
                                             Padding(
                                               padding: const EdgeInsets.only(top: 2),
                                               child: Text(
                                                 <String>[if (_quality != null) _quality!.label, sourceLabel(_stream.source), 'Stream ${_stream.streamNo}'].join(' · '),
-                                                style: const TextStyle(fontSize: 12, color: Colors.white70),
+                                                style: TextStyle(fontSize: onTv ? 14 : 12, color: Colors.white70),
                                               ),
                                             ),
                                           ],
                                         ),
                                       ),
-                                      if (_viewers != null) Padding(padding: const EdgeInsets.only(left: 12), child: ViewerCount(_viewers!, size: 19, color: Colors.white)),
+                                      if (_viewers != null) Padding(padding: const EdgeInsets.only(left: 12), child: ViewerCount(_viewers!, size: onTv ? 22 : 19, color: Colors.white)),
                                     ],
                                   ),
                                 ),

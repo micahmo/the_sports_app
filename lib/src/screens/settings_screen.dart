@@ -2,9 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../app_version.dart';
-import '../desktop/updater.dart';
 import '../theme.dart';
 import '../tv.dart';
+import '../updater.dart';
+import '../widgets/focus_ink.dart';
 import '../widgets/match_widgets.dart' show CardSegment, ScreenFrame, ScreenSpinner, ScreenTitle, SectionLabel;
 
 class SettingsScreen extends StatefulWidget {
@@ -20,7 +21,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _controller = TextEditingController();
   bool _loading = true;
   Timer? _debounce;
-  // Desktop: whether to look for a new version at startup.
+  // Desktop and TV: whether to look for a new version at startup.
   bool _autoUpdate = true;
 
   @override
@@ -137,7 +138,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                     const SectionLabel('About'),
-                    // Desktop release builds update themselves (Android uses Obtainium).
+                    // Desktop and TV release builds update themselves (phones use Obtainium).
                     if (!Updater.available)
                       _card(Text(appVersion.isEmpty ? 'Development build' : 'Version $appVersion'))
                     else
@@ -150,17 +151,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
                               // Rounded, so its hover highlight sits inside the card.
-                              SwitchListTile(
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                                title: const Text('Check for updates automatically'),
-                                subtitle: const Text('Version $appVersion'),
-                                value: _autoUpdate,
-                                onChanged: (bool on) {
-                                  setState(() => _autoUpdate = on);
-                                  Updater.setChecksAutomatically(on);
-                                },
-                              ),
+                              if (onTv)
+                                FocusInk(onTap: () => _setAutoUpdate(!_autoUpdate), radius: 12, child: ExcludeFocus(child: _autoUpdateTile()))
+                              else
+                                _autoUpdateTile(),
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
                                 child: OutlinedButton.icon(onPressed: () => Updater.checkNow(context), icon: const Icon(Icons.system_update_alt), label: const Text('Check now')),
@@ -175,6 +169,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     );
+  }
+
+  Widget _autoUpdateTile() => SwitchListTile(
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+    title: const Text('Check for updates automatically'),
+    subtitle: const Text('Version $appVersion'),
+    value: _autoUpdate,
+    onChanged: _setAutoUpdate,
+  );
+
+  void _setAutoUpdate(bool on) {
+    setState(() => _autoUpdate = on);
+    Updater.setChecksAutomatically(on);
   }
 
   // One group of settings on a card, as Home's tiles are.

@@ -390,7 +390,7 @@ the others or is added here as a deliberate gap.
 | Fullscreen, keyboard shortcuts, remembered window | no | yes | no |
 | Light and dark themes | yes; always dark on a car's screen | yes | dark only |
 | Version in Settings | yes | yes | yes |
-| Updates | through Obtainium | checks only on Home: at start (as soon as the first screen is up; not when started into a stream by a link), when the window gets focus, and on coming back to Home, at most hourly (`updates.checkEveryMinutes`); a version you said "Not now" to waits for the next start (only the buttons answer: a click beside the offer no longer counts as "Not now"); installs itself and restarts | checks at start and hourly, says one is available; installing is up to the user |
+| Updates | through Obtainium; on an Android TV, itself (see Android TV) | checks only on Home: at start (as soon as the first screen is up; not when started into a stream by a link), when the window gets focus, and on coming back to Home, at most hourly (`updates.checkEveryMinutes`); a version you said "Not now" to waits for the next start (only the buttons answer: a click beside the offer no longer counts as "Not now"); installs itself and restarts | checks at start and hourly, says one is available; installing is up to the user |
 | Asks before exiting on Back | no | no | yes: TV convention |
 | Needs the Chrome stream server | no | no | yes (see Roku) |
 | Viewer count and team logos in the player's title bar | yes: the count asked afresh every `viewersRefreshMs` from the game's own entry (fresher than the list's) | same | same |
@@ -506,10 +506,30 @@ plays the streams, as on the phone.
 - **Layout:** a TV is 960 wide, which gives text the Roku's sizes, so nothing
   is scaled. It always lays out side by side (`isWide`), with the Roku's
   margins given as the screen's padding (`TvMargins`): what keeps clear of a
-  phone's cutout keeps clear of a TV's edges. Always dark.
+  phone's cutout keeps clear of a TV's edges. Always dark. Home never
+  scrolls: the Roku's four sports to a row at its height, shorter and then
+  more to a row if there are ever too many. The player's bar has the Roku's
+  sizes, and what's over the video sits nearer the sides (`kTvOverlaySide`)
+  than the screens' margins do.
+- **Every row is its own card** (`CardSegment`), its corners the ring's
+  (`kTvCardRadius`). Joined into one card, as on the phone, a row's square
+  corners stuck out from under the rounded ring. No line between the list and
+  the streams either, as on the Roku; the sport filters, which the Roku
+  doesn't have, fade out at the edge instead of running into it (`EdgeFade`).
+- **Pages change at once** (`_NoTransition`), as on the Roku: a Chromecast
+  visibly struggled to slide them, most of all to and from a stream.
 - **Focus:** `FocusInk` is an InkWell that draws the Roku's ring and fill when
   the remote is on it, and scrolls itself toward the middle. Resting on a game
-  shows its streams; OK or Right goes to them, Left or Back returns.
+  shows its streams; OK or Right goes to them, Left or Back returns. A screen
+  takes its first focus only while nothing's over it: Home, still loading, took
+  it from the update offer, and OK opened a list behind it.
+- **Updates itself** (`Updater`, shared with Windows): the same offer on Home
+  and the same setting. The release's APK is downloaded and handed to
+  Android's installer (`installUpdate`, through a FileProvider), which asks
+  before installing, and the first time to allow this app to install at all.
+  Android refuses an APK signed by anyone else. Phones declare the same
+  permission, being the same APK, but never use it. Tested 2026-12-25 from
+  offer to reopened app, from a stand-in for GitHub with test-signed builds.
 - **Player:** nothing in it takes focus. `_onRemote` handles the keys, with
   the Roku's rules (PlayerScreen.brs, `onKeyEvent`). No menu, notification or
   picture-in-picture.

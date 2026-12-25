@@ -61,7 +61,10 @@ class _FocusInkState extends State<FocusInk> {
       child: InkWell(
         onTap: widget.onTap,
         focusNode: widget.focusNode,
-        autofocus: widget.autofocus,
+        // Not while something's over its screen (the update offer, on Home still
+        // loading): it took the remote from it, and OK opened what was behind.
+        // Taken once that's gone.
+        autofocus: widget.autofocus && (ModalRoute.isCurrentOf(context) ?? true),
         focusColor: Colors.transparent,
         onFocusChange: _onFocus,
         child: Container(
