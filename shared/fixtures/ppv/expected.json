@@ -152,12 +152,12 @@
    "backdrop": "https://static.ppvservices.st/assets/thumb/3222f84fc40d2517cdd102587b9ad16f.jpg",
    "teams": [
     [
-     "Milwaukee Brewers",
-     "logo0:https://static.ppvservices.st/assets/thumb/3222f84fc40d2517cdd102587b9ad16f-thumbnail.jpg"
-    ],
-    [
      "Tampa Bay Rays",
      "logo1:https://static.ppvservices.st/assets/thumb/3222f84fc40d2517cdd102587b9ad16f-thumbnail.jpg"
+    ],
+    [
+     "Milwaukee Brewers",
+     "logo0:https://static.ppvservices.st/assets/thumb/3222f84fc40d2517cdd102587b9ad16f-thumbnail.jpg"
     ]
    ],
    "sources": [
@@ -175,12 +175,12 @@
    "backdrop": "https://static.ppvservices.st/assets/thumb/f070ecc291fff4f69d8ba70e81c3b02f.jpg",
    "teams": [
     [
-     "Miami Heat",
-     "logo0:https://static.ppvservices.st/assets/thumb/f070ecc291fff4f69d8ba70e81c3b02f-thumbnail.jpg"
-    ],
-    [
      "Atlanta Hawks",
      "logo1:https://static.ppvservices.st/assets/thumb/f070ecc291fff4f69d8ba70e81c3b02f-thumbnail.jpg"
+    ],
+    [
+     "Miami Heat",
+     "logo0:https://static.ppvservices.st/assets/thumb/f070ecc291fff4f69d8ba70e81c3b02f-thumbnail.jpg"
     ]
    ],
    "sources": [
@@ -198,12 +198,12 @@
    "backdrop": "https://static.ppvservices.st/assets/thumb/7e7adb9d47b78097af1fcaa4bf2bad98.jpg",
    "teams": [
     [
-     "Washington Wizards",
-     "logo0:https://static.ppvservices.st/assets/thumb/7e7adb9d47b78097af1fcaa4bf2bad98-thumbnail.jpg"
-    ],
-    [
      "Cleveland Cavaliers",
      "logo1:https://static.ppvservices.st/assets/thumb/7e7adb9d47b78097af1fcaa4bf2bad98-thumbnail.jpg"
+    ],
+    [
+     "Washington Wizards",
+     "logo0:https://static.ppvservices.st/assets/thumb/7e7adb9d47b78097af1fcaa4bf2bad98-thumbnail.jpg"
     ]
    ],
    "sources": [
@@ -249,12 +249,12 @@
    "backdrop": "https://static.ppvservices.st/assets/thumb/ed00aae83b945a2682aebd6b80c6a349.jpg",
    "teams": [
     [
-     "AC Milan",
-     "logo0:https://static.ppvservices.st/assets/thumb/ed00aae83b945a2682aebd6b80c6a349-thumbnail.jpg"
-    ],
-    [
      "Bologna",
      "logo1:https://static.ppvservices.st/assets/thumb/ed00aae83b945a2682aebd6b80c6a349-thumbnail.jpg"
+    ],
+    [
+     "AC Milan",
+     "logo0:https://static.ppvservices.st/assets/thumb/ed00aae83b945a2682aebd6b80c6a349-thumbnail.jpg"
     ]
    ],
    "sources": [
@@ -272,12 +272,12 @@
    "backdrop": "https://static.ppvservices.st/assets/thumb/f97b2d3b715838661cb716d707ffdfcc.jpg",
    "teams": [
     [
-     "Parma",
-     "logo0:https://static.ppvservices.st/assets/thumb/f97b2d3b715838661cb716d707ffdfcc-thumbnail.jpg"
-    ],
-    [
      "Udinese",
      "logo1:https://static.ppvservices.st/assets/thumb/f97b2d3b715838661cb716d707ffdfcc-thumbnail.jpg"
+    ],
+    [
+     "Parma",
+     "logo0:https://static.ppvservices.st/assets/thumb/f97b2d3b715838661cb716d707ffdfcc-thumbnail.jpg"
     ]
    ],
    "sources": [
@@ -323,12 +323,12 @@
    "backdrop": "https://static.ppvservices.st/assets/thumb/9442b9f518ba74c931dfa3c602e132b6.jpg",
    "teams": [
     [
-     "Philadelphia Flyers",
-     "logo0:https://static.ppvservices.st/assets/thumb/9442b9f518ba74c931dfa3c602e132b6-thumbnail.jpg"
-    ],
-    [
      "Washington Capitals",
      "logo1:https://static.ppvservices.st/assets/thumb/9442b9f518ba74c931dfa3c602e132b6-thumbnail.jpg"
+    ],
+    [
+     "Philadelphia Flyers",
+     "logo0:https://static.ppvservices.st/assets/thumb/9442b9f518ba74c931dfa3c602e132b6-thumbnail.jpg"
     ]
    ],
    "sources": [

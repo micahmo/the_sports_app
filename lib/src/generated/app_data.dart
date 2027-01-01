@@ -117,6 +117,7 @@ abstract final class PlayerTuning {
   static const int rowRecent = 3;
   static const int recentsKept = 12;
   static const int stuckDownloadMs = 4000;
+  static const int secondCopyMs = 6000;
   static const int switchedNoteMs = 4000;
   static const int overlayPercent = 70;
   static const int downPercent = 110;
@@ -148,6 +149,8 @@ abstract final class PlayerTuning {
   static const int freezeSpinnerMs = 1000;
   static const int tvFreezeSpinnerMs = 750;
   static const int tvListStillMs = 12000;
+  static const int tvSkipNoteSecs = 2;
+  static const int tvSkipNoteMs = 3000;
 }
 
 /// Screen spacing, in pixels of a 1920-wide TV screen (see the JSON).
@@ -191,6 +194,7 @@ abstract final class PlayerText {
   static const String tvFillPercent = '{n}%';
   static const String streamBack = '{stream} is back';
   static const String tvBackKeys = 'OK to switch';
+  static const String tvSkipped = 'Skipped {n} s';
   static const String siteUnreachable = 'Couldn\'t reach the stream site.';
 }
 

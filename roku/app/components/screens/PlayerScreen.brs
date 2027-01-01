@@ -52,6 +52,7 @@ sub init()
     m.dryPaused = false
     ' What it had been handed when played on to make it ask (see onDryCheck).
     m.nudgeServed = invalid
+    m.jamSince = invalid
     m.nudgeMisses = 0
     m.nudgeRestart = invalid
     m.dryStill = CreateObject("roTimespan")
@@ -157,8 +158,18 @@ sub init()
     m.pill.id = "pill"
     m.note = m.top.createChild("Group")
     m.note.id = "note"
+    ' "Skipped 8 s", in the corner (showSkip), and the skips the player has
+    ' still to reach.
+    m.skipNote = m.top.createChild("Group")
+    m.skipNote.id = "skipNote"
+    m.skips = []
+    m.cutSecs = 0
+    m.sought = invalid
+    m.skipTimer = m.top.createChild("Timer")
+    m.skipTimer.duration = appPlayer().tvSkipNoteMs / 1000
+    m.skipTimer.observeField("fire", "onSkipTimer")
     ' The bar, pill, note and row fade (setShown), as on the phone and desktop.
-    for each n in [m.bar, m.pill, m.note, m.row]
+    for each n in [m.bar, m.pill, m.note, m.row, m.skipNote]
         n.addField("shown", "boolean", false)
         n.visible = false
         n.opacity = 0
@@ -258,6 +269,7 @@ sub start()
     m.task.observeField("repeating", "onRepeating")
     m.task.observeField("cdnCrawl", "onCdnCrawl")
     m.task.observeField("hole", "onHole")
+    m.task.observeField("skipped", "onSkipped")
     m.task.siteWasDown = m.siteDown
     m.task.control = "run"
 end sub
@@ -629,6 +641,7 @@ sub onStreamUrl()
     end if
     m.served0 = m.task.servedSecs
     m.holeOwed = 0
+    clearSkips()
     m.video.content = streamContent(m.task.streamUrl)
     ' Our spinner and the last status stay up until it plays (onVideoState).
     m.video.control = "play"
@@ -666,6 +679,7 @@ sub onSwap()
     muteForFill()
     m.served0 = m.task.servedSecs
     m.holeOwed = 0
+    clearSkips()
     m.video.content = streamContent(url)
     ' Our spinner and the last status stay up until it plays (onVideoState).
     m.video.control = "play"
@@ -762,6 +776,8 @@ sub onVideoState()
     end if
     if st = "playing" then
         m.afterRestart = false
+        ' (The position can catch up with our seek a moment later: not a skip.)
+        if m.seeking then m.sought = CreateObject("roTimespan")
         m.seeking = false
         m.checkEnded = false
     end if
@@ -802,7 +818,9 @@ sub onVideoState()
         ' Dimmed, the picture showing as when it pauses before running dry;
         ' black if a replay may be skipped once it's over (see uncover).
         if m.spellPos = invalid then m.holdCover.color = m.dimColor else m.holdCover.color = "0x000000FF"
-        m.holdCover.visible = true
+        ' (Not the dim one over the poster, darkened already: after a restart
+        ' "thumbnail got darker", 2026-12-28 22:17:22.)
+        m.holdCover.visible = m.spellPos <> invalid or not m.backdrop.visible
         m.video.control = "pause"
         m.holdTimerBack.duration = m.holdBack
         m.holdTimerBack.control = "start"
@@ -996,6 +1014,7 @@ end sub
 sub onDryCheck()
     if m.task = invalid or m.video.content = invalid then return
     checkQuiet()
+    checkJam()
     ahead = m.task.servedSecs - m.served0 - m.video.position
     ' Less than nothing in hand can't be: the position jumped over a gap
     ' nothing measured. Left that far low, the count never reached the cushion
@@ -1105,6 +1124,7 @@ sub onDryCheck()
             m.nudgeMisses = m.nudgeMisses + 1
         end if
         m.nudgeServed = invalid
+        m.jamSince = invalid
         if m.nudgeMisses >= 2 then
             m.nudgeMisses = 0
             ' The source fine (segments here it isn't taking): a new player
@@ -1157,9 +1177,42 @@ end sub
 ' On from a pause, the spinner down as it's told to play. (Kept up until the
 ' position moved, it stayed over the moving picture: the position steps every
 ' 0.5 s, and the user saw "a delay on both sides", 2026-12-13.)
+' Told to play on while it's buffering, though, nothing is moving: the spinner
+' stays and the stall's 20 s start again. endDryPause had taken both away, and
+' with no new state to bring them back the poster sat there alone, nothing left
+' to reconnect, until the app was opened again (2026-12-28 22:07:03).
 sub resumeFromDry()
+    dry = m.video.state = "buffering"
     endDryPause()
     m.video.control = "resume"
+    m.jamServed = m.task.servedSecs
+    m.jamSince = CreateObject("roTimespan")
+    if not dry then return
+    showSpinner()
+    m.stall.control = "stop"
+    m.stall.control = "start"
+end sub
+
+' Told to play on, it's buffering 3 s later with segments here for it and has
+' taken none: jammed (on a repeat of the segment before it, 2026-12-28
+' 22:06:56). Started again at live on the same link, not left to the stall's
+' 20 s and a reconnect (33 s off the picture, staged). Only after being told
+' to play on: segments here untaken don't say it alone (see onStuck). Once per
+' spell, as onStuck; then the stall, as before.
+sub checkJam()
+    if m.jamSince = invalid then return
+    ms = m.jamSince.TotalMilliseconds()
+    if m.task.servedSecs > m.jamServed + 0.1 or (m.video.state <> "buffering" and ms > 10000) then
+        m.jamSince = invalid
+        return
+    end if
+    if m.video.state <> "buffering" or ms < 3000 or m.task.readySecs < 6 then return
+    m.jamSince = invalid
+    if m.restarted then return
+    m.restarted = true
+    m.stuck.control = "stop"
+    print logTime(); "[player] told to play on and it takes nothing, "; Int(m.task.readySecs); " s here: starting it again at live"
+    restartAtLive(false)
 end sub
 
 ' Paused at its first "playing" until it has the cushion in hand (see
@@ -1286,6 +1339,7 @@ sub showBar()
     ' The stream picked is back: offered with the bar, where the pill goes.
     if m.backReady and not m.rowOpen and not m.note.shown then showBackNote(5000)
     setShown(m.bar, true)
+    placeSkip()
     setShown(m.pill, not m.rowOpen and not m.note.shown and hasRow())
     m.barTimer.control = "stop"
     ' Longer with the row open, to read the cards.
@@ -1711,6 +1765,69 @@ sub showNote(text as String, ms = 0 as Integer)
     m.noteTimer.control = "start"
 end sub
 
+' ---- skips -------------------------------------------------------------------
+
+' Part of the game left out (a hole in what the source sent): said in the
+' corner as the picture jumps, so a jump of the stream's isn't taken for one in
+' the broadcast. A label rather than a spinner: nothing is loading, and a
+' spinner only goes over a still picture or the poster. Only for a silent skip:
+' one behind the poster has no jump to see, and one after a freeze had its
+' spinner. TV only: phone and desktop
+' play through hls.js, which would need its own.
+
+' A hole StreamTask closed: said once the player gets there (checkSkips).
+sub onSkipped()
+    s = m.task.skipped
+    if s = invalid or s.at = invalid or s.secs < appPlayer().tvSkipNoteSecs then return
+    m.skips.Push(s)
+end sub
+
+sub checkSkips(position as Double)
+    while m.skips.Count() > 0 and position >= m.skips[0].at
+        s = m.skips.Shift()
+        ' (Not one well behind: passed over with everything around it.)
+        if position - s.at < 3 then showSkip(s.secs)
+    end while
+end sub
+
+sub showSkip(secs as Double)
+    if m.backdrop.visible or not m.recorded then return
+    print logTime(); "[player] skipped "; Int(secs * 10) / 10; " s: said on screen, at "; m.video.position
+    t = theme()
+    m.skipNote.removeChildrenIndex(m.skipNote.getChildCount(), 0)
+    ' Measured first, then the background, then the text over it (showNote).
+    l = mkLabel(m.skipNote, playerText("tvSkipped").Replace("{n}", Int(secs + 0.5).ToStr()), bodyFont(28), t.text, 0, 0, 0, 56)
+    w = l.boundingRect().width + 48
+    m.skipNote.removeChild(l)
+    x = 1920 - 60 - w
+    mkCard(m.skipNote, x, 54, w, 56, overlayColor(), "chip")
+    l.translation = [x + 24, 54]
+    m.skipNote.appendChild(l)
+    placeSkip()
+    setShown(m.skipNote, true, 250)
+    m.skipTimer.control = "stop"
+    m.skipTimer.control = "start"
+end sub
+
+' Below the title bar while that's up.
+sub placeSkip()
+    y = 0
+    if m.bar.shown then y = 120
+    m.skipNote.translation = [0, y]
+end sub
+
+sub onSkipTimer()
+    setShown(m.skipNote, false, 250)
+end sub
+
+' The player starting over: positions count afresh.
+sub clearSkips()
+    m.skips = []
+    m.cutSecs = 0
+    m.skipTimer.control = "stop"
+    setShown(m.skipNote, false, 0)
+end sub
+
 ' ---- the stream picked, back ---------------------------------------------------
 
 ' Fallen back from the stream picked: every tvBackCheckMs, a browser session in
@@ -2079,6 +2196,13 @@ sub onPosition()
         ' Only as much as the holes left out account for: a jump over video
         ' it held is played out of what it holds.
         jump = p - last - 0.5
+        ' At a hole left open the position jumps first, then the picture mostly
+        ' stands still for as long as the hole before it cuts ahead. With a
+        ' spinner over that, the skip explains itself: said, once the picture
+        ' moves, only if there was none.
+        if m.cutSecs > 0 and not m.stillDim then showSkip(m.cutSecs)
+        m.cutSecs = 0
+        if jump >= appPlayer().tvSkipNoteSecs and (m.sought = invalid or m.sought.TotalMilliseconds() > 3000) then m.cutSecs = jump + 0.25
         if jump > m.holeOwed then jump = m.holeOwed
         if jump > 0.7 then
             m.served0 = m.served0 - jump
@@ -2086,6 +2210,7 @@ sub onPosition()
             print logTime(); "[player] position jumped "; Int(jump * 10) / 10; " s ahead over a hole: counted as in hand"
         end if
     end if
+    checkSkips(p)
     if m.video.state <> "playing" or m.holding then return
     ' (How long the picture stood, past the 0.5 s step: freezes, and how far
     ' its steps wander, for tvFreezeSpinnerMs.)
@@ -2306,6 +2431,7 @@ end sub
 ' is gone, so say so. (The phone and desktop apps heal the same way.)
 sub reconnect(reason as String)
     m.nudgeServed = invalid
+    m.jamSince = invalid
     m.nudgeMisses = 0
     endHold()
     hideFill()

@@ -58,6 +58,9 @@
          servers, not the link (see noteCrawl). -->
     <field id="cdnCrawl" type="integer" alwaysNotify="true" />
         <field id="hole" type="assocarray" alwaysNotify="true" />
+    <!-- Video left out where a hole was closed: how long (secs), and the
+         position it's reached at (PlayerScreen's onSkipped). -->
+    <field id="skipped" type="assocarray" alwaysNotify="true" />
   </interface>
   <script type="text/brightscript" uri="pkg:/source/webdriver.brs" />
   <script type="text/brightscript" uri="pkg:/source/streamlink.brs" />

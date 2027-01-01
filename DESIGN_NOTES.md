@@ -396,6 +396,7 @@ the others or is added here as a deliberate gap.
 | Viewer count and team logos in the player's title bar | yes: the count asked afresh every `viewersRefreshMs` from the game's own entry (fresher than the list's) | same | same |
 | Deep link straight into a stream (`match=<id>&stream=<embed address>`) | `am start ... --es link "..."` (`lib/src/deep_link.dart`) | a command-line argument, `sports.exe "match=..."` | ECP `/launch/dev` or `/input` with `match`, `sport`, `stream` |
 | The stream picked offered again after a fallback | no: no stream server to look with, and the quality-up button sits where the offer would (a known difference, to close some day) | no, same | yes: looked for every `tvBackCheckMs` in the background, "… is back · OK to switch", or switched back to by itself when the fallback stalled too (see "The stream picked, back") |
+| Saying part of the game was skipped | no: plays through hls.js, which would need its own | no, same | "Skipped 8 s" in the corner for `tvSkipNoteMs`, for `tvSkipNoteSecs` or more |
 | A game that has ended | "This game has ended." with Retry once a stream of a game started `endedAfterMinutes` (120) ago stalls or fails and the site no longer lists the game; nothing more tried by itself (see "A game that has ended") | same | same, over the poster: "Press OK to try again, or Back to leave." |
 | `golf` streams | play (inner page opened directly) | play | play; since 1.0.123 its segments come through the page (see "Segments only the page may fetch") |
 
@@ -436,8 +437,20 @@ Android Auto's developer settings with **Unknown sources** on; no AAAD.
   stopped as in the background, so opening the app on the phone returns to
   the stream at live.
 - **The video after a move** stayed at the old screen's size, in a corner,
-  so the player's web view is rebuilt (keyed on `onCarScreen`) when it moves;
-  the page and the stream carry on.
+  so the player's web view is rebuilt when it moves (keyed on `screenMoves`);
+  the page and the stream carry on. Keyed on `onCarScreen` until 1.0.182,
+  which missed a second window on the same car: Android Auto opened the app
+  twice within 3 s (2026-12-31 21:00:46, in `dumpsys usagestats`), and again
+  on a fresh connection at 21:49:56. Those are the likely moments of that
+  night's two reports (sound but no picture; a picture the wrong size), but
+  an emulator's second screen (`overlay_display_devices`, `am start
+  --display`) played fine either way, before and after. So every new window
+  counts (`attached`), and since it gets the app before it has a size, the
+  view is made once more when the size has held still for half a second
+  (`_settle`, 5 s at most). Rotating, picture-in-picture and folding keep the
+  window and don't count; a window's first rotation also sends
+  `onCarChanged`, ignored unless the screen really changed. Each settled move
+  is in the log ("on the car's screen, 800x400").
 - **The `car` channel** tells the app which screen it's on (`isOnCar`,
   `onCarChanged` from `onConfigurationChanged`, `attached` when a new
   activity takes the engine). On the car it's always dark and has no
@@ -704,7 +717,11 @@ the master and each feed's playlist once (`readFeeds()`):
   other feed afresh at live, which can't land on the wrong stretch. Down after
   two segments in a row that came in under 110% of real time
   (`player.downPercent`), or at once when a download under way is slower than
-  the feed needs while starting (after 6 s) or stalled for 3 s. Each switch is
+  the feed needs while starting (after 6 s) or stalled for 3 s. While
+  starting, a download that stalled and has a second copy coming waits for
+  that one first (`secondCopyMs`): on 2026-12-31 it went to SD 1.9 s after
+  asking for the copy, SD's own first segment took 7.8 s, and HD picked again
+  played in 5 s. Each switch is
   a brief spinner saying why ("Weak connection · Switching to 540p…"). A
   reconnect keeps the feed it had stepped down to (the app passes it in);
   opening the stream again, or another, starts from the best.
@@ -1660,7 +1677,8 @@ the list and skips. (At 7 Mbps the night before, no skips.)
 The proxy now offers the player the last 45 s of segments (`longerWindow` in
 StreamTask): the source's CDN still serves a segment minutes after it leaves
 the list (checked 5 min later). It passes through playlists with
-discontinuities or an end. The player gets the proxy's own numbering, one after
+an end (and, until 2026-12-30, with discontinuities: see "A break the source
+marks"). The player gets the proxy's own numbering, one after
 another: at first the list started over whenever the source's numbering
 jumped, and a slow playlist answer could skip a number, so the list emptied to
 the source's 4, the player (~20 s behind) fell off it and skipped, then again a
@@ -2044,7 +2062,11 @@ without playing until the 20 s stall reconnects, then the 12 s hold back:
      a speedup under the freeze spinner (12-24 22:47; staged with made-up
      segments only, not yet seen corrected on a real stream). Only when no
      later segment has gone to the player: moved after that, it sped through
-     them (12-17 20:30:50). Else a hole is counted as in 13. A segment's end
+     them (12-17 20:30:50). Else a hole is counted as in 13. So after missed
+     segments the later ones wait, 3 s at most, for the two around the hole
+     (`holdFor`, `mustWait`), and the first after it is fetched at once: it
+     had come last, 1 s after three later ones had gone, and the picture froze
+     3.5 s with 20 s in hand (12-25 22:18:36). A segment's end
      is read from its last frame (`segEnd`), as the list's length can be off.
      The segment beside it is found past any repeats (`stampBeside`), and
      across a new link.
@@ -2057,9 +2079,11 @@ without playing until the 20 s stall reconnects, then the 12 s hold back:
      the count, at -4 s after a jump nothing measured, never reached the
      cushion. The hold ends the pause, and a count below nothing while
      playing starts again from the cushion.
-  When the source's list skips segments, a temporary, log-only check
-  (`startPeek`, "[peek]") sees whether another of its servers still lists
-  them, to judge filling such gaps from there. Once, 12-24: it had neither.
+  When the source's list skips segments, could another of its servers fill the
+  gap? A temporary, log-only check (`startPeek`, in v1.0.182, since removed)
+  looked 27 times: the other server still listed every skipped segment 7 times,
+  some of them 4 times, none 16 times, and took 3-10 s to answer as a rule. Not
+  built.
 - **A failed start leaves nothing running** (2026-11-11). ppv's segments
   were all refused by their CDN ("unauthorized resource", every game). Two
   things were left over from the start that failed: its "0%" stayed up between
@@ -2166,6 +2190,69 @@ without playing until the 20 s stall reconnects, then the 12 s hold back:
   stuck instead), so tested with a staged 10 s rewind while playing: back to
   where it was in 0.4 s, then on. `askSegment` logs "the player asked again
   for a segment it had".
+- **Jammed with nothing on but the poster** (2026-12-28 22:07). The source sent
+  one segment twice running, and the player took the second copy and then
+  nothing more, though it kept asking for playlists (so `checkQuiet` saw it
+  asking). Paused before running dry, it ran dry anyway; `resumeFromDry` then
+  told it to play on while it was buffering, which took down the spinner and
+  stopped the stall timer, and with no change of state nothing brought them
+  back. Now both stay when it's buffering, and if it's buffering 3 s after
+  being told to play on, 6 s or more here and none taken, `checkJam` starts it
+  again at live on the same link. Staged by leaving the player's segment
+  requests unanswered: 10 s of poster, 6 of them the hold, where the stall's
+  20 s and a reconnect came before. The staged player ran dry just after it
+  was told to play on, not before, so the spinner and the timer staying are
+  not seen working yet.
+- **The second copy never reaches the player** (`leaveOutCopy`, 2026-12-29).
+  Sent on, a copy showed the same seconds twice (2026-12-24 22:47) or jammed the
+  player (the 22:07 above). It's only known to be a copy once downloaded, and by
+  then the player has read its place in the list, so the place stays and stands
+  for the segment after it, each later one moves up, and the last waits for the
+  next new segment (`giveOwed`). The player sees one segment come late, usually
+  by a segment's length, then video that carries on. A copy brings no new video,
+  so that much less is in hand either way. The same goes for video a new link
+  lists again under a later number. Each copy still counts as a repeat, so six
+  in 90 s give the stream up as before. It can't be left out once a later one
+  has gone to the player, so segments asked for together are now answered in
+  order, waiting up to 1 s for an earlier one (`waitsItsTurn`); an original more
+  than that behind its copy still plays twice. Checked by running the app's own
+  code off the TV against staged repeats and stalls (17 kinds), and staged on
+  the TV (Rockets-Lakers, 1080p60): one copy played straight through; four
+  running left the player ~16 s on one segment, which it sat out, with a 1.5 s
+  pause when what it had in hand ran out. Not yet seen on a real repeat.
+- **Skips are said on screen** (2026-12-29, the user's idea: a jump could be the
+  stream's or the broadcast's). "Skipped 8 s" in the top corner for
+  `tvSkipNoteMs`, for `tvSkipNoteSecs` or more left out. A label, not the short
+  spinner first suggested: a spinner only goes over a still picture or the
+  poster, and it reads as a stall. A closed hole has no jump in the position, so
+  StreamTask works out where the player reaches it, from the clock of the first
+  segment that player was given (`noteSkip`), not from the in-hand count, which
+  has run seconds off. A hole left open shows as the position jumping
+  (`onPosition`), but the picture then stands still for as long as the hole
+  (4.5 s for 4 s) before it cuts, with a spinner over it. That one isn't said (the
+  user's call): the label is for silent skips, and the spinner already says
+  something went wrong. Not said either: a cut the source makes without a break in its clock (nothing to see it
+  by), or one behind the poster. Staged on the TV (Rockets-Lakers): closed holes
+  of 8 and 4 s said within 0.5 s of where they were worked out to be, and an open
+  one jumped where its place was worked out to be. TV only.
+- **A break the source marks** (2026-12-30, `noteBreak`). Both HD feeds of a
+  game sent one 4 s segment over and over for about two minutes. The first copy
+  was kept from the player, the later ones weren't, with nothing logged: the
+  list had silently gone back to the source's own. Only a discontinuity (or an
+  end) in the playlist does that, so it's taken as the cause, though the
+  playlist itself wasn't seen; it's logged now. The mark is taken out, the list
+  stays the proxy's own, and a clock that's over 20 s off across a mark is
+  carried on from the segment before (`closeHole`, no "Skipped" label: it says
+  nothing about how much is missing). Without a mark, over 20 s is handled as
+  before. Checked off the TV by running these functions against a fake source;
+  not seen on a real break yet. TV only.
+- **A segment listed twice** (2026-12-28). `longerWindow` told new segments
+  from old by the source's number alone. Just after a switch to a new link the
+  player asked for a segment it had just been given, 0.1 s after a playlist, as
+  it does for a newly listed one, so the numbering had most likely slipped by
+  one. The picture stood still 1.2 s where that segment ended, then sped up. A
+  segment whose address is already in the list is now left out, and the ones
+  after it move up a number; each counts as a sign of trouble (`noteTrouble`).
 - **A player that goes quiet** (2026-11-04). After ppv's clock went back
   (2026-11-01 16:21), the player asked again for two segments it had played,
   the TV paused before running dry, and then the player asked for nothing at

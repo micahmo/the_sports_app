@@ -34,9 +34,17 @@ sub work()
     ' Holes closed (closeHole): from which place in the list, by how much the
     ' clock is moved back.
     m.shiftFrom = []
+    ' Seconds left out where a hole was closed, by the segment after it, and
+    ' where the player now running counts its position from (see noteSkip).
+    m.skips = {}
+    m.base = invalid
+    m.baseGen = -1
     ' The latest place in the list sent to the player.
     m.servedMax = -1
     m.shiftLogged = 0
+    ' After missed segments: the ones on either side of the hole, which the
+    ' later ones wait for (see mustWait).
+    m.hold = invalid
     ' Segment downloads (see "segments" below): by URL, which transfer belongs to
     ' which URL, what's already been served, and a counter for file names.
     m.dl = {}
@@ -50,6 +58,16 @@ sub work()
     ' Segments repeating video already sent (see noteRepeat), and when.
     m.repeated = {}
     m.repeats = []
+    ' A second copy kept from the player (see leaveOutCopy): which segment each
+    ' listed one now stands for ("" while there's none for it yet), the
+    ' requests waiting on those with none, the copies left out, and the segment
+    ' the one just checked repeats ("" if none).
+    m.standIn = {}
+    m.owed = {}
+    m.passed = {}
+    m.copyOf = ""
+    ' Segments the source marks a break before, by place (see longerWindow).
+    m.breaks = {}
     ' The same by the segment's place in the list (checkClock's neighbors).
     m.stampAt = {}
     ' Recent jumps ahead ({at, gap}, at on m.jumpClock), added up (checkClock).
@@ -318,8 +336,12 @@ end sub
 ' player skipped ahead and froze the picture for as long, once a minute (a
 ' 12.5 Mbps admin stream, 2026-10-04). The source's servers still have the
 ' segments, so a late one is fetched as usual. Starts over when the link
-' changes or the numbering jumps, and leaves alone playlists with anything
-' this doesn't follow (discontinuities, an end).
+' changes or the numbering jumps, and leaves alone playlists with an end.
+'
+' A break the source marks (#EXT-X-DISCONTINUITY: its encoder started over) is
+' taken out, and the clock evened out across it instead (noteHole). Passed on,
+' the player went back to the top of the list; and with the list left to the
+' source from there, copies of video already sent went to the player.
 '
 ' It also keeps the cushion a flaky stream earns: after a hang the player
 ' carries on from where it paused, behind live by the hang, and the segments
@@ -331,19 +353,24 @@ function longerWindow(lines as Object) as Object
     header = []
     items = []
     tags = []
+    broke = false
     seq = -1
     for each line in lines
         if Left(line, 22) = "#EXT-X-MEDIA-SEQUENCE:" then seq = Mid(line, 23).Trim().ToInt()
-        if Instr(1, line, "DISCONTINUITY") > 0 or line = "#EXT-X-ENDLIST" then
+        if line = "#EXT-X-ENDLIST" then
             m.win = invalid
             return lines
         end if
-        if line = "" then
-            ' (blank lines carry nothing)
+        if line = "" or Left(line, 30) = "#EXT-X-DISCONTINUITY-SEQUENCE:" then
+            ' (nothing the player needs)
+        else if line = "#EXT-X-DISCONTINUITY" then
+            broke = true
         else if Left(line, 1) <> "#" then
             tags.Push(line)
             items.Push({lines: tags, dur: m.segDur[segTarget(line)]})
             tags = []
+            if broke then noteBreak(segTarget(line))
+            broke = false
         else if items.Count() = 0 and Left(line, 8) <> "#EXTINF:" and Left(line, 25) <> "#EXT-X-PROGRAM-DATE-TIME:" then
             header.Push(line)
         else
@@ -368,7 +395,6 @@ function longerWindow(lines as Object) as Object
         else if seq > last + 1 then
             missed = seq - last - 1
             print logTime(); "[stream] playlist: missed "; missed; " segment(s) while the source was slow"
-            startPeek(last + 1, seq - 1, seq + items.Count() - 1)
             w.offset = w.offset - missed
             ' A gap that big is a jump (clockGap) the player won't play over:
             ' said now, not once the segment after it is read. That waited for
@@ -386,16 +412,40 @@ function longerWindow(lines as Object) as Object
                 m.top.jumped = missed * d
             else if missed * d > 0 then
                 m.top.gap = missed * d
+                holdFor(w.items, items[0])
             end if
         end if
     end if
     if w = invalid then w = {offset: 0, lastSrc: seq - 1, items: []}
+    ' A segment already in the list isn't added again under a new number: the
+    ' source's numbering can slip, and the player played the same 4 s twice, a
+    ' hitch and then a speedup (2026-12-28 21:35:20, just after a new link).
+    ' The ones after it move up a number, so ours has no gap.
+    listed = {}
+    for each it in w.items
+        listed[itemUrl(it)] = true
+        listed[contentOf(itemUrl(it))] = true
+    end for
     for i = 0 to items.Count() - 1
         src = seq + i
         if src > w.lastSrc then
             it = items[i]
-            it.seq = src + w.offset
-            w.items.Push(it)
+            u = itemUrl(it)
+            slot = firstOwed(w.items)
+            if listed.DoesExist(u) or m.passed.DoesExist(u) then
+                w.offset = w.offset - 1
+                print logTime(); "[stream] listed again under a new number: left out "; tailOf(u)
+                noteTrouble()
+            else if slot <> "" then
+                ' A listed segment is still owed its video (see leaveOutCopy).
+                listed[u] = true
+                w.offset = w.offset - 1
+                giveOwed(slot, u)
+            else
+                listed[u] = true
+                it.seq = src + w.offset
+                w.items.Push(it)
+            end if
             w.lastSrc = src
         end if
     end for
@@ -415,7 +465,7 @@ function longerWindow(lines as Object) as Object
         had = 0
         for i = 0 to w.items.Count() - 2
             it = w.items[i]
-            if not m.served.DoesExist(segTarget(it.lines[it.lines.Count() - 1])) or it.dur = invalid then exit for
+            if not m.served.DoesExist(contentOf(itemUrl(it))) or it.dur = invalid then exit for
             had = had + it.dur
         end for
         m.top.skipSecs = had
@@ -444,6 +494,29 @@ end function
 ' The source's address in one of our /seg?u= lines.
 function segTarget(line as String) as String
     return CreateObject("roUrlTransfer").Unescape(Mid(line, 8))
+end function
+
+' The source marks a break before segment u.
+sub noteBreak(u as String)
+    k = segPlace(u).ToStr()
+    if m.breaks.DoesExist(k) then return
+    if m.breaks.Count() > 100 then m.breaks = {}
+    m.breaks[k] = true
+    print logTime(); "[stream] the source marks a break before "; tailOf(u)
+end sub
+
+' Whether the source marks a break anywhere from segment a to b (the one before
+' b can be a copy left out, with the mark on it).
+function breakBetween(a as String, b as String) as Boolean
+    for p = segPlace(a) + 1 to segPlace(b)
+        if m.breaks.DoesExist(p.ToStr()) then return true
+    end for
+    return false
+end function
+
+' The source's address of a segment in the window (longerWindow's items).
+function itemUrl(it as Object) as String
+    return segTarget(it.lines[it.lines.Count() - 1])
 end function
 
 ' The player asked for the playlist. It gets the source's newest if that comes
@@ -742,62 +815,6 @@ sub noteListMoving(text as String)
 end sub
 
 ' The new link, if there is one: use it and its session from here on.
-' TEMPORARY (log only): segments the source's list skipped (from..to, by its
-' own numbering; newest: its newest then). A second link on another server is
-' found in the background and its list read once, to see whether that server
-' still lists what this one skipped: if it does, the gap could be filled from
-' it instead of the picture cutting ahead (the user, 2026-12-17: a 9 s skip
-' at 21:14:38 is "very bad"). At most once a minute; the link is closed after.
-sub startPeek(from as Integer, upTo as Integer, newest as Integer)
-    if m.peeker <> invalid or quitRequested() then return
-    if m.peekClock <> invalid and m.peekClock.TotalSeconds() < 60 then return
-    m.peekClock = CreateObject("roTimespan")
-    m.peekMiss = {from: from, upTo: upTo, newest: newest}
-    print logTime(); "[peek] looking on another server for segments "; from; "-"; upTo
-    m.peeker = CreateObject("roSGNode", "MintTask")
-    m.peeker.id = "peek"
-    m.peeker.driver = m.driver
-    m.peeker.embedUrl = pageUrl()
-    m.peeker.avoid = hostOf(m.playlistUrl)
-    m.peeker.observeField("result", m.port)
-    m.peeker.control = "run"
-end sub
-
-sub onPeeked(r as Object)
-    m.peeker = invalid
-    miss = m.peekMiss
-    took = m.peekClock.TotalMilliseconds()
-    if r = invalid or r.sid = invalid then
-        print logTime(); "[peek] no second link found ("; took; " ms)"
-        return
-    end if
-    host = hostOf(r.url)
-    v = wd(m.driver, "POST", "/session/" + r.sid + "/execute/async", {script: fetchScript(), args: [r.url]}, 3000)
-    closeSession(m.driver, r.sid)
-    if not isString(v) then
-        print logTime(); "[peek] "; host; ": its list didn't come ("; took; " ms)"
-        return
-    end if
-    seq = -1
-    n = 0
-    for each line in v.Split(Chr(10))
-        line = line.Trim()
-        if Left(line, 22) = "#EXT-X-MEDIA-SEQUENCE:" then seq = Mid(line, 23).ToInt()
-        if line <> "" and Left(line, 1) <> "#" then n = n + 1
-    end for
-    mine = -1
-    if m.win <> invalid then mine = m.win.lastSrc
-    if seq < 0 or n = 0 then
-        print logTime(); "[peek] "; host; ": no segments in its list: "; Left(v, 60)
-        return
-    end if
-    has = 0
-    for k = miss.from to miss.upTo
-        if k >= seq and k <= seq + n - 1 then has = has + 1
-    end for
-    print logTime(); "[peek] "; host; " after "; took; " ms lists "; seq; "-"; seq + n - 1; " (this server's newest now "; mine; ", then "; miss.newest; "): has "; has; " of the "; miss.upTo - miss.from + 1; " skipped"
-end sub
-
 sub onMinted(r as Object)
     m.minter = invalid
     m.crawlMint = false
@@ -881,7 +898,7 @@ sub prefetch(segs as Object)
     if first < 0 then first = 0
     for i = first to segs.Count() - 1
         u = segs[i]
-        if m.dl[u] = invalid and m.served[u] = invalid then startDownload(u)
+        if m.dl[u] = invalid and m.served[u] = invalid and not m.passed.DoesExist(u) then startDownload(u)
     end for
 end sub
 
@@ -985,12 +1002,16 @@ sub onDownload(ev as Object)
             end if
         end for
         checkClock(u, mine.path)
+        if m.copyOf <> "" and leaveOutCopy(u, m.copyOf) then
+            noteReady()
+            return
+        end if
         if d.hedged then
             which = "first"
             if mine.id <> d.xfers[0].id then which = "second"
             print logTime(); "[stream] segment: the "; which; " copy won"
         end if
-        if d.waiters.Count() > 0 then serveSegment(u) else noteReady()
+        if d.waiters.Count() > 0 and not mustWait(u) then serveSegment(u) else noteReady()
         return
     end if
     DeleteFile(mine.path)
@@ -1086,6 +1107,7 @@ function sameVideo(u as String, path as String) as Boolean
     key = size.ToStr() + "|" + marks
     for each r in m.prints
         if r.k = key then
+            if r.u <> u then m.copyOf = r.u
             if r.link <> m.top.newLink then
                 r.u = u
                 r.link = m.top.newLink
@@ -1133,6 +1155,7 @@ end function
 ' once, or a second copy), so each is compared with its neighbors in the list
 ' (clockGap), and only a jump of more than a segment counts.
 sub checkClock(u as String, path as String)
+    m.copyOf = ""
     if sameVideo(u, path) then return
     head = CreateObject("roByteArray")
     head.ReadFile(path, 0, 2048 + 188 * 200)
@@ -1160,6 +1183,7 @@ sub checkClock(u as String, path as String)
     en = segEnd(path, off, st)
     for each r in m.stamps
         if r.st = st then
+            if r.u <> u then m.copyOf = r.u
             if r.link <> m.top.newLink then
                 r.u = u
                 r.link = m.top.newLink
@@ -1249,6 +1273,119 @@ sub noteRepeat(u as String)
     end if
 end sub
 
+' Segment u is video the player has had, or is about to, under another address
+' (old): kept from it. Given both, one after the other, it shows the same
+' seconds twice, and can take the second and then nothing more. The player has
+' already read u's place in the list, so the place stays and stands for the
+' segment after it instead, each later one moving up, and the last waits for
+' the next new segment the source lists (giveOwed). To the player that's a
+' segment slow to come, then video that carries straight on.
+' False, and nothing changed, if u isn't in the list the player gets or a later
+' one has gone to the player already: moved up now, that would play twice.
+function leaveOutCopy(u as String, old as String) as Boolean
+    if m.win = invalid or m.served.DoesExist(u) then return false
+    had = m.served.DoesExist(old) or m.passed.DoesExist(old)
+    places = []
+    from = -1
+    for each it in m.win.items
+        slot = itemUrl(it)
+        c = contentOf(slot)
+        if c = old then had = true
+        if c = u then from = places.Count()
+        places.Push({slot: slot, c: c})
+    end for
+    if from < 0 or not had then return false
+    for i = from + 1 to places.Count() - 1
+        if places[i].c <> "" and m.served.DoesExist(places[i].c) then return false
+    end for
+    ' The requests waiting on each place go with the place, not the segment.
+    for i = from to places.Count() - 1
+        p = places[i]
+        p.socks = []
+        if p.c = "" then
+            if m.owed.DoesExist(p.slot) then p.socks = m.owed[p.slot]
+            m.owed.Delete(p.slot)
+        else
+            if m.dl[p.c] <> invalid then
+                p.socks = m.dl[p.c].waiters
+                m.dl[p.c].waiters = []
+            end if
+            m.pend.Delete(p.c)
+        end if
+    end for
+    if m.standIn.Count() > 300 then m.standIn = {}
+    for i = from to places.Count() - 1
+        c = ""
+        if i + 1 < places.Count() then c = places[i + 1].c
+        m.standIn[places[i].slot] = c
+    end for
+    if m.passed.Count() > 300 then m.passed = {}
+    m.passed[u] = true
+    if m.dl[u] <> invalid then
+        DeleteFile(m.dl[u].file)
+        m.dl.Delete(u)
+    end if
+    print logTime(); "[stream] "; tailOf(u); " is the same video as "; tailOf(old); ": kept from the player, the next one goes in its place"
+    for i = from to places.Count() - 1
+        for each sock in places[i].socks
+            if askSegment(sock, places[i].slot) then finish(sock)
+        end for
+    end for
+    return true
+end function
+
+' The segment a listed one stands for: itself, unless a copy was left out at or
+' before it (leaveOutCopy). "" while it has none yet.
+function contentOf(slot as String) as String
+    c = m.standIn[slot]
+    if c = invalid then return slot
+    return c
+end function
+
+' The first segment in the window with no video for it yet, or "".
+function firstOwed(items as Object) as String
+    if m.standIn.Count() = 0 then return ""
+    for each it in items
+        if contentOf(itemUrl(it)) = "" then return itemUrl(it)
+    end for
+    return ""
+end function
+
+' The next new segment (u) goes to the listed one that was waiting for it.
+sub giveOwed(slot as String, u as String)
+    m.standIn[slot] = u
+    print logTime(); "[stream] "; tailOf(u); " goes in the place of "; tailOf(slot)
+    socks = m.owed[slot]
+    if socks = invalid then return
+    m.owed.Delete(slot)
+    for each sock in socks
+        if askSegment(sock, slot) then finish(sock)
+    end for
+end sub
+
+' Requests waiting on a place that's gone from the list (it started over):
+' nothing will come for them.
+sub dropOwed()
+    if m.owed.Count() = 0 then return
+    here = {}
+    if m.win <> invalid then
+        for each it in m.win.items
+            here[itemUrl(it)] = true
+        end for
+    end if
+    gone = []
+    for each slot in m.owed
+        if not here.DoesExist(slot) then gone.Push(slot)
+    end for
+    for each slot in gone
+        for each sock in m.owed[slot]
+            respond(sock, "502 Bad Gateway", "text/plain", invalid)
+            finish(sock)
+        end for
+        m.owed.Delete(slot)
+    end for
+end sub
+
 ' A hole in the picture's clock between two segments next to each other in the
 ' list (a, b: {st, d, u}), a missed segment's or the source's clock skipping:
 ' the player's position jumps it, so it's counted as in hand with the segment
@@ -1267,6 +1404,9 @@ function noteHole(a as Object, b as Object) as Boolean
     ' Where the one before really ends, when it could be read: the list's
     ' length can be off.
     if a.en <> invalid and a.en >= 0 then gap = (b.st - a.en) / 90000
+    ' Across a marked break the clock can be a new one, so a big difference
+    ' says nothing about how much is missing: evened out whatever it is.
+    if Abs(gap) > 20 and breakBetween(a.u, b.u) then return closeHole(a, b, gap, true)
     if gap <= -0.5 then
         ' The clock goes back: the video after it over the video before it.
         if gap < -20 then
@@ -1295,7 +1435,7 @@ end function
 ' jumped, and the freeze spinner showed late and came off late (3, 3, 6 and
 ' 9 s holes, 2026-12-13 17:09-17:24, ppv's playlist skipping segments it never
 ' listed). Nothing to count: there's no hole in what the player gets.
-function closeHole(a as Object, b as Object, gap as Double) as Boolean
+function closeHole(a as Object, b as Object, gap as Double, newClock = false as Boolean) as Boolean
     ' Not if it or any later one has gone already: the player would get the
     ' video after the hole twice over, once at the old clock and once moved
     ' back (2026-12-17 20:30:50: the segment before the hole came last, three
@@ -1306,15 +1446,39 @@ function closeHole(a as Object, b as Object, gap as Double) as Boolean
     for each s in m.shiftFrom
         if s.place = place then return true
     end for
-    m.shiftFrom.Push({place: place, ticks: Int(gap * 90000 + 0.5)})
+    m.shiftFrom.Push({place: place, ticks: gap * 90000})
     where = tailOf(b.u) + " starts at " + (Int(b.st / 9000) / 10).ToStr() + " s, " + tailOf(a.u) + " at " + (Int(a.st / 9000) / 10).ToStr() + " s and lists " + a.d.ToStr() + " s"
-    if gap > 0 then
+    if newClock then
+        print logTime(); "[stream] a new clock at this segment ("; Int(gap); " s off): carried on from the one before "; where
+    else if gap > 0 then
+        if m.skips.Count() > 50 then m.skips = {}
+        m.skips[b.u] = {secs: gap, st: b.st, gen: -1}
         print logTime(); "[stream] a "; Int(gap * 10) / 10; " s hole before this segment: closed (the video after it sent that much earlier) "; where
     else
         print logTime(); "[stream] the clock goes back "; Int(-gap * 10) / 10; " s at this segment: evened out (the video from it on sent that much later) "; where
     end if
     return true
 end function
+
+' Segment u has gone to the player now running: if a hole was closed before it,
+' PlayerScreen is told how much was left out and at what position the player
+' gets there (skipped), to say so on screen. The position counts from the start
+' of the first segment this player was given, by the clock as it's sent.
+sub noteSkip(u as String)
+    gen = m.top.startedAgain
+    if m.baseGen <> gen then
+        m.baseGen = gen
+        m.base = invalid
+        first = m.stampAt[segPlace(u).ToStr()]
+        if first <> invalid and first.st <> invalid then m.base = first.st - shiftFor(u)
+        return
+    end if
+    s = m.skips[u]
+    if s = invalid or s.gen = gen or m.base = invalid then return
+    s.gen = gen
+    at = (s.st - shiftFor(u) - m.base) / 90000
+    if at > 0 then m.top.skipped = {at: at, secs: s.secs}
+end sub
 
 ' How far back segment u's clock is moved: the holes closed before it.
 function shiftFor(u as String) as Double
@@ -1454,6 +1618,7 @@ sub serveSegment(u as String)
         if g = invalid or g = m.top.startedAgain then current = true
     end for
     countServed(u, ba <> invalid and current)
+    if ba <> invalid and current then noteSkip(u)
     m.served[u] = true
     if segPlace(u) > m.servedMax then m.servedMax = segPlace(u)
     m.anyServed = true
@@ -1526,7 +1691,16 @@ end function
 
 ' The player asked for a segment: serve it now if it's here, else when it is.
 ' True if the request was answered (so the connection can close).
-function askSegment(sock as Object, u as String) as Boolean
+function askSegment(sock as Object, slot as String) as Boolean
+    u = contentOf(slot)
+    if u = "" then
+        ' Nothing to give it yet: answered when there is (giveOwed).
+        if m.segAskedAt = invalid then m.segAskedAt = CreateObject("roTimespan")
+        m.segAskedAt.Mark()
+        if not m.owed.DoesExist(slot) then m.owed[slot] = []
+        m.owed[slot].Push(sock)
+        return false
+    end if
     ' A replay in the making: after running dry the player starts again ~3
     ' segments from the end of the list, and with the source stalled those are
     ' ones it has played (~20 s again, 2026-10-17 and -18). Logged, to see when.
@@ -1540,8 +1714,8 @@ function askSegment(sock as Object, u as String) as Boolean
     if (g = invalid or g = m.top.startedAgain) and m.counted[u] <> m.acctGen then m.pend[u] = segPlace(u)
     d = m.dl[u]
     if d = invalid then d = startDownload(u)
-    if d.done then
-        d.waiters = [sock]
+    if d.done and not mustWait(u) then
+        d.waiters.Push(sock)
         serveSegment(u)
         return true
     end if
@@ -1549,6 +1723,76 @@ function askSegment(sock as Object, u as String) as Boolean
     d.waiters.Push(sock)
     return false
 end function
+
+' The list came back with segments missing: the first one after the hole
+' (item) is fetched now, and no later one goes to the player before it and the
+' one before the hole are here, so the hole can be closed (closeHole can't once
+' a later one has gone). Prefetching only the newest 3 of 4 new ones, that
+' first one was asked for last, came last, 1 s after the others had gone, and
+' the player froze 3.5 s at the hole with 20 s in hand (2026-12-25 22:18:36).
+sub holdFor(had as Object, item as Object)
+    if had.Count() = 0 then return
+    u = itemUrl(item)
+    m.hold = {before: contentOf(itemUrl(had[had.Count() - 1])), after: u, since: invalid}
+    if m.dl[u] = invalid and m.served[u] = invalid then startDownload(u)
+end sub
+
+' Whether segment u, here, waits for the ones around a hole before it. For 3 s
+' at most: a player left waiting longer could run dry, worse than the freeze.
+function mustWait(u as String) as Boolean
+    return waitsForHole(u) or waitsItsTurn(u)
+end function
+
+' Asked for several at once, the player gets them in order: whether one is a
+' copy of the one before isn't known until it's here, and with a later one gone
+' it can't be left out any more (leaveOutCopy). It plays them in order anyway,
+' so this costs it nothing. For 1 s at most, in case the earlier one is slow.
+function waitsItsTurn(u as String) as Boolean
+    d = m.dl[u]
+    if d = invalid or not d.done then return false
+    if d.turn <> invalid and d.turn.TotalMilliseconds() >= 1000 then return false
+    for each k in m.dl
+        if not m.dl[k].done and m.dl[k].waiters.Count() > 0 and segPlace(k) < segPlace(u) then
+            if d.turn = invalid then d.turn = CreateObject("roTimespan")
+            return true
+        end if
+    end for
+    return false
+end function
+
+function waitsForHole(u as String) as Boolean
+    h = m.hold
+    if h = invalid or segPlace(u) < segPlace(h.after) then return false
+    if h.since <> invalid and h.since.TotalMilliseconds() >= 3000 then return false
+    for each k in [h.before, h.after]
+        ' (Not in the list of downloads: gone to the player, or given up on.)
+        if m.dl[k] <> invalid and not m.dl[k].done then
+            if h.since = invalid then h.since = CreateObject("roTimespan")
+            return true
+        end if
+    end for
+    return false
+end function
+
+' Every turn of the loop: the segments that waited, once they needn't, in order.
+sub checkHold()
+    h = m.hold
+    if h <> invalid and h.since <> invalid and not waitsForHole(h.after) then
+        print logTime(); "[stream] later segments held "; h.since.TotalMilliseconds(); " ms for the one after the hole"
+        m.hold = invalid
+    end if
+    while true
+        u = invalid
+        for each k in m.dl
+            d = m.dl[k]
+            if d.done and d.waiters.Count() > 0 and not mustWait(k) then
+                if u = invalid or segPlace(k) < segPlace(u) then u = k
+            end if
+        end for
+        if u = invalid then return
+        serveSegment(u)
+    end while
+end sub
 
 ' Every turn of the loop: start the retries that are due (see onDownload).
 sub checkRetries()
@@ -1568,6 +1812,7 @@ sub tick()
     ' A request still being answered (a slow segment, a playlist on its way)
     ' isn't the player going quiet.
     if playerWaiting() then m.top.asks = m.top.asks + 1
+    dropOwed()
     stale = []
     for each u in m.dl
         d = m.dl[u]
@@ -1590,9 +1835,9 @@ end sub
 
 ' The player has a request in that isn't answered yet.
 function playerWaiting() as Boolean
-    if m.plWaiters.Count() > 0 or m.out.Count() > 0 then return true
+    if m.plWaiters.Count() > 0 or m.out.Count() > 0 or m.owed.Count() > 0 then return true
     for each u in m.dl
-        if not m.dl[u].done and m.dl[u].waiters.Count() > 0 then return true
+        if m.dl[u].waiters.Count() > 0 then return true
     end for
     return false
 end function
@@ -1650,6 +1895,12 @@ sub cancelDownloads()
             sock.Close()
         end for
     end for
+    for each slot in m.owed
+        for each sock in m.owed[slot]
+            sock.Close()
+        end for
+    end for
+    m.owed = {}
     m.dl = {}
     m.xferOf = {}
 end sub
@@ -1699,8 +1950,6 @@ sub serve()
             end if
         else if type(ev) = "roSGNodeEvent" and ev.getField() = "quit" then
             exit while
-        else if type(ev) = "roSGNodeEvent" and ev.getField() = "result" and ev.getNode() = "peek" then
-            onPeeked(ev.getData())
         else if type(ev) = "roSGNodeEvent" and ev.getField() = "result" then
             onMinted(ev.getData())
         else if type(ev) = "roUrlEvent" then
@@ -1740,6 +1989,7 @@ sub serve()
                 end if
             end if
         end if
+        checkHold()
     end while
     for each k in conns
         conns[k].sock.Close()
@@ -1757,11 +2007,6 @@ sub serve()
     if m.minter <> invalid then
         m.minter.quit = true
         r = m.minter.result
-        if r <> invalid and r.sid <> invalid then closeSession(m.driver, r.sid)
-    end if
-    if m.peeker <> invalid then
-        m.peeker.quit = true
-        r = m.peeker.result
         if r <> invalid and r.sid <> invalid then closeSession(m.driver, r.sid)
     end if
     if m.refusedOut then fail("refused: The stream's server refused it.")

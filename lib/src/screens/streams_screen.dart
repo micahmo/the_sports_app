@@ -1027,6 +1027,7 @@ const String _takeoverJs = r'''
         if (got === lastBytes) {
           log("segment stuck after " + ((performance.now() - self.first.stats.loading.start) / 1000).toFixed(1) + "s: starting a second copy");
           self.second = new Base(self.config);
+          self.secondAt = performance.now();
           start(self.second);
           return;
         }
@@ -1778,7 +1779,7 @@ const String _takeoverJs = r'''
       // And since its first byte, for networkSuspect().
       var flowMs = st.loading.first ? performance.now() - Math.max(st.loading.first, shownAt) : 0;
       // quiet: it went quiet and has a second copy (Hedged): the server, not the line.
-      if (!best || ms > best.ms) best = { ms: ms, bytes: got, flowMs: flowMs, quiet: !!loading[i].second };
+      if (!best || ms > best.ms) best = { ms: ms, bytes: got, flowMs: flowMs, quiet: !!loading[i].second, secondMs: loading[i].secondAt ? performance.now() - loading[i].secondAt : 0 };
     }
     return best;
   }
@@ -1849,7 +1850,10 @@ const String _takeoverJs = r'''
       offer(false);
     }
     if (!announced) {
-      if (slow && canDown() && Date.now() - startedAt > 6000) { down(); return; }
+      // A download that stalled has a second copy coming: that one gets its
+      // time first. The SD stream would only start over, from the same servers.
+      var waiting = !!f && f.quiet && f.secondMs < __SECOND_COPY_MS__;
+      if (slow && !waiting && canDown() && Date.now() - startedAt > 6000) { down(); return; }
       if (!slowStartTold && Date.now() - startedAt > __SLOW_START_MS__) {
         slowStartTold = true;
         // (A segment that just came in slowly says so too: checked the moment
@@ -3416,6 +3420,7 @@ class _StreamPlayerScreenState extends State<StreamPlayerScreen> with WidgetsBin
   void _inject() {
     final String js = _takeoverJs
         .replaceAll('__STUCK_MS__', '${PlayerTuning.stuckDownloadMs}')
+        .replaceAll('__SECOND_COPY_MS__', '${PlayerTuning.secondCopyMs}')
         .replaceAll('__UP_HOLD_MS__', '${PlayerTuning.upHoldMs}')
         .replaceAll('__DOWN_PCT__', '${PlayerTuning.downPercent}')
         .replaceAll('__UP_PCT__', '${PlayerTuning.upPercent}')
@@ -4272,12 +4277,13 @@ class _WebViewHolder extends StatelessWidget {
     final _StreamPlayerScreenState? s = context.findAncestorStateOfType<_StreamPlayerScreenState>();
     if (s == null) return const SizedBox.shrink();
     // Android: moving between the phone and a car's screen (Android Auto) left
-    // the video drawn at the old screen's size, so the view is made afresh on
-    // the move. The page, and the stream, carry on underneath.
+    // the video drawn at the old screen's size, or not at all, so the view is
+    // made afresh on the move (see screenMoves). The page, and the stream,
+    // carry on underneath.
     if (Platform.isAndroid) {
-      return ValueListenableBuilder<bool>(
-        valueListenable: onCarScreen,
-        builder: (BuildContext context, bool car, Widget? _) => KeyedSubtree(key: ValueKey<bool>(car), child: s._web.build(context)),
+      return ValueListenableBuilder<int>(
+        valueListenable: screenMoves,
+        builder: (BuildContext context, int moves, Widget? _) => KeyedSubtree(key: ValueKey<int>(moves), child: s._web.build(context)),
       );
     }
     final Widget view = s._web.build(context);
